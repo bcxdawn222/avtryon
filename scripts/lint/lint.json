@@ -1,0 +1,69 @@
+{
+  "base_ref": "",
+  "roots": [
+    "."
+  ],
+  "scenes": {
+    "code": {
+      "title": "Code",
+      "side": "Repo",
+      "skills": [
+        "avtryon-code"
+      ]
+    },
+    "repo": {
+      "title": "Repo & process",
+      "side": "Repo",
+      "skills": [
+        "kh-start",
+        "avtryon-build"
+      ]
+    }
+  },
+  "stages": {
+    "local": {
+      "title": "Local: while writing",
+      "how": "`python scripts/lint/lintctl.py run --scene <scene-key>`",
+      "block": "self-check"
+    },
+    "push": {
+      "title": "Local: before push",
+      "how": "`python scripts/check-lint.py --ci`",
+      "block": "do not push if red"
+    },
+    "ci": {
+      "title": "Remote: CI",
+      "how": "No CI yet. When CI is added, run `python scripts/check-lint.py --ci` there",
+      "block": "gate"
+    }
+  },
+  "module_stages": [
+    "local",
+    "push",
+    "ci"
+  ],
+  "gates": [],
+  "rules": {
+    "file_size": {
+      "limits": {
+        ".java": 800,
+        ".kt": 800,
+        ".ts": 600,
+        ".tsx": 600,
+        ".js": 600,
+        ".vue": 600,
+        ".py": 800,
+        ".go": 800
+      }
+    }
+  },
+  "disabled": [],
+  "skill_mining": {
+    "history_min_commits": 5,
+    "history_min_days": 30,
+    "history_max_candidates": 3,
+    "session_min_steps": 5,
+    "session_min_occurrences": 3,
+    "decline_cooldown_days": 30
+  }
+}
