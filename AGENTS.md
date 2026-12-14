@@ -52,9 +52,9 @@ avtryon: real-time AI virtual try-on for live streaming and video calls; the use
 
 ## Project notes
 
-- First version: Windows desktop client. UI runs in WebView2; the try-on result is output through a virtual camera so WeChat video, Tencent Meeting, OBS and Douyin live companion can pick it as a camera.
+- First version: Windows 11 desktop client (the MF virtual camera needs Windows 11; Windows 10 is not supported in v1). UI runs in WebView2; the try-on result is output through a virtual camera so WeChat video, Tencent Meeting, OBS and Douyin live companion can pick it as a camera.
 - The real-time try-on model runs on cloud GPUs (Xmax-class real-time model). The client only captures the camera, uploads frames, and receives the restyled frames.
-- RTC: Agora first (prior integration in `../../门店换装/shanshang-buyout-20261110-agora-only`). Tencent TRTC and Volcengine VeRTC come later; keep the RTC layer behind one interface so a provider can be added without touching callers.
+- No RTC of our own in v1: the Xmax Web SDK loads Agora/TRTC itself for the cloud link, and the meeting or live app carries the virtual camera picture to viewers. Add an RTC layer only when a feature needs our own stream, behind one interface. Decided 2026-12-14, see `docs/plans/v1-virtual-camera.md`.
 - Client UI: Vue 3 + Vite inside WebView2, consistent with the shanshang admin.
 
 ## Project routing
