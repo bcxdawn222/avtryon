@@ -41,6 +41,12 @@ target_include_directories(ring_probe PRIVATE include)
 target_compile_definitions(ring_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(ring_probe PRIVATE winmm)
 
+# Writes the ring at a chosen rate to measure camera pacing (host not running): ring_feeder.exe --fps 17 --seconds 12
+add_executable(ring_feeder tools/ring_feeder.cpp)
+target_include_directories(ring_feeder PRIVATE include)
+target_compile_definitions(ring_feeder PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(ring_feeder PRIVATE winmm)
+
 # Install, remove, list and read the virtual camera: out/vcam/Release/vcamctl.exe status
 add_executable(vcamctl tools/vcamctl.cpp)
 target_include_directories(vcamctl PRIVATE include)
@@ -50,6 +56,7 @@ target_link_libraries(vcamctl PRIVATE mfplat mfuuid mf mfreadwrite mfsensorgroup
 if(MSVC)
   target_compile_options(avtryon_vcam PRIVATE /W3 /permissive- /utf-8 /await:strict)
   target_compile_options(vcamctl PRIVATE /W4 /permissive- /utf-8)
+  target_compile_options(ring_feeder PRIVATE /W4 /permissive- /utf-8)
   target_compile_options(frame_ring_test PRIVATE /W4 /permissive- /utf-8)
   target_compile_options(ring_probe PRIVATE /W4 /permissive- /utf-8)
 endif()
