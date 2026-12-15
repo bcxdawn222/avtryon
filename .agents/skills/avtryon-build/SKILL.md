@@ -51,6 +51,8 @@ python scripts/check-lint.py --ci
   timestamp order; `ring_probe.exe --seconds 5` reads the ring file the host writes; `ring_feeder.exe --fps 17 --seconds 12`
   writes the ring at a chosen rate to measure camera pacing (only while the host is not running).
 - Convert a dumped frame to PNG: `ffmpeg -f rawvideo -pix_fmt nv12 -s 1280x720 -i f.nv12 -frames:v 1 f.png`.
+- `host build failed` after `MSB3026 ... being used by another process`: a host started for a check is still running and locks `out\host\avtryon.exe`. `build.ps1` now stops at the start and names the pid. Stop hosts by image path after a check (`taskkill /IM avtryon.exe /F`), not only by the pid you remembered.
+- Commit only after lint, build and tests all pass: `python scripts/check-lint.py --ci && powershell -File build.ps1 && pnpm -C apps/ui test && git commit ...`.
 - For each new one: the symptom, the cause, and how to avoid it now. Anything that can become a check goes to `kh-rule`.
 
 ## Tools
