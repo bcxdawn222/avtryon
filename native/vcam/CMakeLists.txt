@@ -15,7 +15,13 @@ add_executable(frame_ring_test tests/frame_ring_test.cpp)
 target_include_directories(frame_ring_test PRIVATE include)
 add_test(NAME frame_ring COMMAND frame_ring_test)
 
+# Read-only probe of the real ring file (verify step): out/vcam/Release/ring_probe.exe --seconds 5
+add_executable(ring_probe tools/ring_probe.cpp)
+target_include_directories(ring_probe PRIVATE include)
+target_compile_definitions(ring_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+
 if(MSVC)
   target_compile_options(avtryon_vcam PRIVATE /W4 /permissive- /utf-8)
   target_compile_options(frame_ring_test PRIVATE /W4 /permissive- /utf-8)
+  target_compile_options(ring_probe PRIVATE /W4 /permissive- /utf-8)
 endif()

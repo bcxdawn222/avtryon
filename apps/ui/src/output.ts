@@ -1,0 +1,77 @@
+import { ref } from 'vue';
+import { NV12_BYTES, createCompositor, type Readout, type Source } from './compositor/compositor';
+import { postToHost } from './host';
+
+// The one compositor and the 30 fps output loop. The preview shows compositor.canvas; in the host, every frame goes
+// through readFrame into the shared buffer the host posted, and the host copies it into the frame ring.
+// Shared buffer: slots 0-2 take frames in turn, slot 3 holds the paused card so rotating frames never overwrite it.
+// Timing uses setTimeout, not requestAnimationFrame: rAF stops while the window is minimized, which is normal while
+// streaming. The host turns off background timer throttling for the page.
+
+const FRAME_MS = 1000 / 30;
+const FRAME_SLOTS = 3;
+const PAUSED_SLOT = 3;
+
+export const compositor = createCompositor();
+export const readout = ref<Readout | null>(null);
+export const sharedWithHost = ref(false);
+
+let shared: Uint8Array | null = null;
+let sent = 0;
+let next = 0;
+let started = false;
+
+export function setSource(source: Source): void {
+  compositor.setSource(source);
+}
+
+export function startOutput(): void {
+  if (started) return;
+  started = true;
+  window.chrome?.webview?.addEventListener('sharedbufferreceived', (event) => {
+    const buffer = new Uint8Array(event.getBuffer());
+    if (buffer.length < (PAUSED_SLOT + 1) * NV12_BYTES) throw new Error(`shared buffer too small: ${buffer.length}`);
+    shared = buffer;
+    sharedWithHost.value = true;
+    sendPausedCard(buffer);
+  });
+  next = performance.now();
+  setTimeout(tick, 0);
+}
+
+function slotOf(buffer: Uint8Array, slot: number): Uint8Array {
+  return buffer.subarray(slot * NV12_BYTES, (slot + 1) * NV12_BYTES);
+}
+
+function sendPausedCard(buffer: Uint8Array): void {
+  const paused = createCompositor();
+  paused.setSource({ kind: 'card', card: 'paused' });
+  paused.readFrame(slotOf(buffer, PAUSED_SLOT));
+  postToHost({ t: 'pausedCard', slot: PAUSED_SLOT });
+}
+
+function tick(): void {
+  const now = performance.now();
+  // Fell far behind (debugger, sleep): start the beat again instead of sending a burst.
+  if (now - next > FRAME_MS * 3) next = now;
+  try {
+    emit();
+  } catch (error) {
+    // No frame goes out; the camera shows the paused card after a second without frames.
+    console.error('frame not sent:', error);
+  }
+  next += FRAME_MS;
+  setTimeout(tick, Math.max(0, next - performance.now()));
+}
+
+function emit(): void {
+  if (!shared) {
+    compositor.renderFrame();
+    return;
+  }
+  const slot = sent % FRAME_SLOTS;
+  const info = compositor.readFrame(slotOf(shared, slot));
+  readout.value = info.readout;
+  sent += 1;
+  postToHost({ t: 'frame', seq: info.seq, slot });
+}
