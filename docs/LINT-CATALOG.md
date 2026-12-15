@@ -19,6 +19,7 @@ Read first: `avtryon-code`
 | `ai_label_switch.py` | check-lint | No switch for the AI label | Local: while writing, Local: before push, Remote: CI |
 | `compositor_boundary.py` | check-lint | Only the compositor converts frames to NV12 | Local: while writing, Local: before push, Remote: CI |
 | `frame_ring_layout.py` | check-lint | Frame ring layout is the same in C++ and C# | Local: while writing, Local: before push, Remote: CI |
+| `third_party_manifest.py` | check-lint | Native third-party manifest matches what ships | Local: while writing, Local: before push, Remote: CI |
 
 ## Repo & process (Repo)
 

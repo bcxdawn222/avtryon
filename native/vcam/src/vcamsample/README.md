@@ -1,7 +1,7 @@
 # VCamSample media source (vendored)
 
 From https://github.com/smourier/VCamSample, MIT license, copyright Simon Mourier.
-The license text is in `native/vcam/THIRD_PARTY_VCamSample_LICENSE.txt` and goes on the open-source license page (PR6b).
+The license text is in `third_party/licenses/VCamSample-LICENSE.txt` and goes on the open-source license page (PR6b).
 
 Changes for avtryon:
 

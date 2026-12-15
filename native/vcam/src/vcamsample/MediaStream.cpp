@@ -1,4 +1,4 @@
-// Based on VCamSample MediaStream.cpp (MIT, see native/vcam/THIRD_PARTY_VCamSample_LICENSE.txt).
+// Based on VCamSample MediaStream.cpp (MIT, see third_party/licenses/VCamSample-LICENSE.txt).
 // avtryon changes: NV12 1280x720@30 only, frames from the frame ring through RingFeed (paced, never generated here),
 // CPU sample buffers, and SetStreamState compares the state instead of assigning it.
 #include "pch.h"
