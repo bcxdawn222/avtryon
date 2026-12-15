@@ -1,0 +1,48 @@
+# Build the UI, the host and the virtual camera DLL into out/. -Run starts the host afterwards.
+# ASCII only: Windows PowerShell 5.1 misreads UTF-8 files without a BOM.
+param(
+    [switch]$Run,
+    [string]$StatusFile = ''
+)
+$ErrorActionPreference = 'Stop'
+
+# MSVC, CMake and OpenCV break on non-ASCII paths; build from an ASCII junction to this repo.
+if ($PSScriptRoot -match '[^\x00-\x7F]') {
+    $ascii = if ($env:AVTRYON_ASCII_ROOT) { $env:AVTRYON_ASCII_ROOT } else { 'D:\dev\avtryon' }
+    if (-not (Test-Path $ascii)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $ascii) | Out-Null
+        New-Item -ItemType Junction -Path $ascii -Target $PSScriptRoot | Out-Null
+        "junction $ascii -> repo"
+    }
+    & (Join-Path $ascii 'build.ps1') @PSBoundParameters
+    exit $LASTEXITCODE
+}
+
+$root = $PSScriptRoot
+$out = Join-Path $root 'out'
+function Step($name, [scriptblock]$body) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    & $body
+    if ($LASTEXITCODE -ne 0) { throw "$name failed (exit $LASTEXITCODE)" }
+    '{0} ok in {1:N1}s' -f $name, $sw.Elapsed.TotalSeconds
+}
+
+Step 'ui install' { pnpm -C (Join-Path $root 'apps/ui') install --silent }
+Step 'ui build' { pnpm -C (Join-Path $root 'apps/ui') build }
+
+$hostOut = Join-Path $out 'host'
+Step 'host build' { dotnet build (Join-Path $root 'apps/host') -c Release -o $hostOut -nologo -v q }
+$uiOut = Join-Path $hostOut 'ui'
+if (Test-Path $uiOut) { Remove-Item -Recurse -Force $uiOut }
+Copy-Item -Recurse (Join-Path $root 'apps/ui/dist') $uiOut
+
+$vcamOut = Join-Path $out 'vcam'
+Step 'vcam configure' { cmake -S (Join-Path $root 'native/vcam') -B $vcamOut -G 'Visual Studio 17 2022' -A x64 | Out-Null }
+Step 'vcam build' { cmake --build $vcamOut --config Release -- /nologo /v:minimal }
+
+if ($Run) {
+    $hostArgs = @()
+    if ($StatusFile) { $hostArgs += @('--status-file', $StatusFile) }
+    $p = Start-Process -FilePath (Join-Path $hostOut 'avtryon.exe') -ArgumentList $hostArgs -PassThru
+    "host started pid $($p.Id)"
+}

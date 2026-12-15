@@ -103,12 +103,14 @@ PR2 与 PR3 改不同目录，可以并行。PR4、PR5 改变交互，合并前�
 
 ## PR1 骨架
 
-- [ ] 阶段入口
-- [ ] 依赖：PR0 三项成立。改动：`apps/ui`、`apps/host`、`native/vcam`（空壳）、根目录构建脚本、
+- [x] 阶段入口
+- [x] 依赖：PR0 三项成立。改动：`apps/ui`、`apps/host`、`native/vcam`（空壳）、根目录构建脚本、
       `scripts/verify/control.json`、`avtryon-build` 与 `avtryon-code` 的 [CONFIRM] 项、AGENTS.md 的构建命令
-- [ ] 看到的结果：一条命令构建并启动宿主窗口，里面显示 Vite 页面
-- [ ] 阶段出口：边界核对、kh-unslop、solo-review
-- [ ] 单元：无（只有骨架）  实机：`verify.py up` 起窗口，`doctor` 检查页面已加载  性能：n/a
+- [x] 看到的结果：一条命令构建并启动宿主窗口，里面显示 Vite 页面
+      （2026-12-15：`build.ps1` 冷构建 24s；窗口截图在 `.kh/tmp/evidence/pr1-host-window.png`，页面显示「已在宿主窗口中运行」v0.1.0）
+- [x] 阶段出口：边界核对、kh-unslop、solo-review（单代理降级审查）
+- [x] 单元：无（只有骨架）  实机：`verify.py up` 起窗口并等到 ready，`doctor` 通过；`down` 后 `doctor` 报进程已退出  性能：n/a
+- 遗留：`HostMessage` 两端靠注释约定同形，消息超过一种时加生成或校验（kh-rule）；`avtryon-verify` 仍是草稿，功能图在 PR2 补
 
 ## PR2 虚拟摄像头
 

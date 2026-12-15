@@ -5,7 +5,7 @@ description: How to build, test, push, and release avtryon: local commands, whic
 
 # avtryon build and release
 
-> Skeleton generated at initialization. Commands were detected from build files and package.json; run them once to confirm, then remove the [CONFIRM] marks.
+> Commands confirmed by running them in PR1 (2026-12-15).
 
 ## Product form
 
@@ -14,7 +14,16 @@ description: How to build, test, push, and release avtryon: local commands, whic
 
 ## Local commands
 
-[CONFIRM] No commands yet (no code). Add build, test and run commands when the first module lands.
+Needs: Node 22 + pnpm, .NET 10 SDK, CMake 3.28+, VS 2022 Build Tools (C++ workload), WebView2 Runtime.
+
+```powershell
+powershell -File build.ps1        # ui -> host -> vcam, output in out/ (about 25 s cold, 10 s warm)
+powershell -File build.ps1 -Run   # build, then start out\host\avtryon.exe
+```
+
+- Output: `out/host/avtryon.exe` (UI bundled in `out/host/ui/`), `out/vcam/Release/avtryon_vcam.dll`.
+- The repo sits under a Chinese parent folder. `build.ps1` notices that, creates the junction `D:\dev\avtryon` (override with `AVTRYON_ASCII_ROOT`) and re-runs itself from there, so MSVC and CMake only see ASCII paths.
+- Run it like a user: `python scripts/dev/verify.py up`, then `doctor`, then `down` (see `avtryon-verify`).
 
 Before pushing:
 
@@ -32,4 +41,7 @@ python scripts/check-lint.py --ci
 
 ## Pitfalls already hit
 
-- None yet. For each new one: the symptom, the cause, and how to avoid it now. Anything that can become a check goes to `kh-rule`.
+- Native build fails or garbles paths under `音视频换装`: build through the ASCII junction (`build.ps1` does it).
+- A `.ps1` with Chinese text fails to parse in Windows PowerShell 5.1: keep scripts ASCII only.
+- `vue-tsc` cannot see a Vite `define` constant inside a template: assign it to a variable in `<script setup>` first.
+- For each new one: the symptom, the cause, and how to avoid it now. Anything that can become a check goes to `kh-rule`.

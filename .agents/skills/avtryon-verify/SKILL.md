@@ -102,3 +102,8 @@ real base URL, login step and tools here; each feature's recipe is in its map fi
 
 `features/README.md` lists one file per feature: how a user gets there, how to drive it, what result proves it, and
 gotchas. Read the index before driving the app, then follow the matching file.
+
+## Tools
+
+- `python scripts/verify/host_ready.py [--built]`: doctor check: the host is built, running, and its page reported ready (already wired in scripts/verify/control.json).
+- `powershell -File scripts/verify/window-shot.ps1 -ProcessId <pid> -Out .kh/tmp/evidence/<name>.png`: evidence: screenshot the host window (or any window) by process id, even when covered.

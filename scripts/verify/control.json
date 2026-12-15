@@ -1,5 +1,15 @@
 {
-  "services": [],
-  "doctor": [],
-  "confirm": "[CONFIRM] no start command detected: add the services and at least one doctor check"
+  "services": [
+    {
+      "name": "host",
+      "cwd": ".",
+      "run": "out\\host\\avtryon.exe --status-file .kh\\tmp\\host-status.json",
+      "ready": { "log": "\"state\":\"ready\"" },
+      "timeout": 60
+    }
+  ],
+  "doctor": [
+    { "name": "host built", "cmd": "python scripts/verify/host_ready.py --built" },
+    { "name": "host window loaded the UI", "cmd": "python scripts/verify/host_ready.py", "show": true }
+  ]
 }

@@ -19,11 +19,12 @@
 
 # AGENTS.md
 
-avtryon: real-time AI virtual try-on for live streaming and video calls; the user's camera feed is restyled (clothes, later background) and sent out as a virtual camera. Current focus: first runnable version (no code yet). Sibling in-store products (shanshang, magicmirror) live in `../../门店换装/` and are not part of this repo.
+avtryon: real-time AI virtual try-on for live streaming and video calls; the user's camera feed is restyled (clothes, later background) and sent out as a virtual camera. Current focus: first runnable version (PR1 skeleton landed; next PR2 virtual camera and PR3 compositor). Sibling in-store products (shanshang, magicmirror) live in `../../门店换装/` and are not part of this repo.
 
 ## Tech stack
 
-- Languages: none yet. The 27 Python files under `scripts/` are kamioj-harness tooling, not product code.
+- `apps/ui`: Vue 3 + Vite + TypeScript. `apps/host`: .NET 10 WinForms + WebView2. `native/vcam`: C++20 + CMake (MSVC). Placement and layering: `avtryon-code`.
+- Python under `scripts/` is kamioj-harness and verification tooling, not product code.
 - Added by subagent: The repo has no source code and no commits yet; besides the files kh just installed, the only project file is docs/compliance.md (source: git status --short; kh scan 'no commits yet').
 - Added by subagent: Planned components named in the compliance list: FFmpeg run as a separate process, not linked into the main binary (source: docs/compliance.md:10-14).
 - Added by subagent: Planned UI host is WebView2 on Windows (source: docs/compliance.md:16-19).
@@ -67,7 +68,7 @@ avtryon: real-time AI virtual try-on for live streaming and video calls; the use
 
 ## Build and release
 
-- No build or run commands yet (no code). [CONFIRM] Add them when the first module lands.
+- Build: `powershell -File build.ps1` (`-Run` starts the host). Run and check like a user: `python scripts/dev/verify.py up` / `doctor` / `down`. Details: `avtryon-build`.
 - No git pre-push hook installed; run `python scripts/check-lint.py --ci` yourself before pushing.
 - No CI yet.
 

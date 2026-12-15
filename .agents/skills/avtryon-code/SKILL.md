@@ -5,22 +5,27 @@ description: How to write code in avtryon: where directories go, naming, layerin
 
 # avtryon code
 
-> Initialization did not detect a specially supported stack, so this is a generic skeleton. Items marked [CONFIRM] are for the owner to decide; anything a machine can check goes to `kh-rule`.
-
-## Detected
-
-- No product code yet. `scripts/` holds kamioj-harness tooling only; `docs/` holds `compliance.md`.
+> Anything a machine can check goes to `kh-rule`. Set by PR1 (2026-12-15); see `docs/plans/v1-virtual-camera.md`.
 
 ## Placement and naming
 
-- [CONFIRM] Not decided yet: decide placement and naming when the first feature lands, then record it here. Do not treat `scripts/` as the place for product code.
-- All paths ASCII/English only (see AGENTS.md hard constraints).
-- No forbidden patterns yet.
+| Directory | What | Stack |
+|---|---|---|
+| `apps/ui/` | The page in WebView2: camera, Xmax session, compositor (burns the AI label), frame readout | Vue 3 + Vite + TypeScript (strict) |
+| `apps/host/` | Desktop window, WebView2, frame receive, shared memory writer, virtual camera registration | .NET 10 WinForms, assembly `avtryon` |
+| `native/vcam/` | Media Foundation virtual camera media source DLL | C++20, CMake, MSVC |
+| `scripts/verify/` | Verification helpers for `scripts/dev/verify.py` (doctor checks, window screenshot) | Python, PowerShell |
 
-## Layering and dependencies [CONFIRM]
+- `scripts/` is tooling, never product code. `build.ps1` at the root builds everything.
+- All paths ASCII/English only (see AGENTS.md hard constraints). PowerShell scripts are ASCII only too: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
 
-- Who may depend on whom.
+## Layering and dependencies
 
-## Commands [CONFIRM]
+- `apps/ui` talks to `apps/host` only through `HostMessage`, defined twice with the same shape: `apps/ui/src/host.ts` and `apps/host/HostMessage.cs`. Change both in the same commit.
+- `apps/host` talks to `native/vcam` only through the shared memory frame ring (PR2): `Frame { width, height, format: NV12, timestampUs, seq }`.
+- Pixels are changed in one place only: the `apps/ui` compositor, before frames are read out. Host and DLL copy frames and never touch pixel content, so nothing can bypass the AI label.
 
-- Build, test, run locally.
+## Commands
+
+- Build everything: `powershell -File build.ps1` (details in `avtryon-build`).
+- Type check the UI: `pnpm -C apps/ui typecheck`. Browser preview without the host: `pnpm -C apps/ui dev` (http://127.0.0.1:5310).
