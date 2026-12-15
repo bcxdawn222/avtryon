@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PreviewPanel from './PreviewPanel.vue';
 import { inHost } from './host';
 
 const version = __UI_VERSION__;
@@ -10,6 +11,7 @@ const where = inHost() ? '已在宿主窗口中运行' : '浏览器预览（没�
     <h1>avtryon</h1>
     <p>实时换装客户端 · 骨架 v{{ version }}</p>
     <p class="where">{{ where }}</p>
+    <PreviewPanel />
   </main>
 </template>
 

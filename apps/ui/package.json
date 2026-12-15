@@ -6,15 +6,20 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "test:perf": "python ../../scripts/verify/test_video.py && vitest run -c vitest.perf.config.ts"
   },
   "dependencies": {
     "vue": "^3.5.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",
+    "@vitest/browser-playwright": "^4.1.12",
+    "playwright": "^1.66.0",
     "typescript": "^5.9.0",
     "vite": "^7.0.0",
+    "vitest": "^4.1.12",
     "vue-tsc": "^3.0.0"
   }
 }

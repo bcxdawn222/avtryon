@@ -73,13 +73,18 @@ PR7  安装、升级、卸载、小范围试发                    installer/   
 
 ## PR3 合成器与 AI 标识
 
-- [ ] 阶段入口
-- [ ] 依赖 PR1。改动 `apps/ui/src/compositor/`
-- [ ] 看到的结果：输入（摄像头轨 / 结果轨 / 无）→ 1280x720 画布，等比适配，右上角烧「AI 合成」；
+- [x] 阶段入口
+- [x] 依赖 PR1。改动 `apps/ui/src/compositor/`
+- [x] 看到的结果：输入（摄像头轨 / 结果轨 / 无）→ 1280x720 画布，等比适配，右上角烧「AI 合成」；
       另能出三种卡：测试卡（方向字卡 + 变动计数）、连接卡、暂停卡（无人物），都带标识
-- [ ] 门禁规则：仓库里不得出现关闭或隐藏标识的配置项、开关、环境变量（kh-rule）
-- [ ] 阶段出口：边界核对、kh-unslop、solo-review
-- [ ] 单元：标识区域像素与基准一致（四种输入各一）  实机：页面预览可见  性能：真实视频读回 + NV12 转换 p95 ≤ 8ms（PR0-C 未证明项）
+- [x] 门禁规则：仓库里不得出现关闭或隐藏标识的配置项、开关、环境变量（kh-rule）。
+      lint `ai_label_switch` 和 `compositor_boundary`，都是零容忍
+- [x] 阶段出口：边界核对、kh-unslop、solo-review（单人降级评审，记在 `.kh/tmp/decisions.tsv`）
+- [x] 单元：8 种输入下标识像素完全相同，GPU 与 CPU 读出的 NV12 逐字节相同，29 项全过（`pnpm -C apps/ui test`）。
+      不存基准图：字体渲染随 Edge 版本变，存图会误报
+- [x] 实机：WebView2 158 宿主里预览显示测试卡和标识，读出走 GPU（`.kh/tmp/evidence/pr3/host-preview.png`）
+- [x] 性能：真实视频 readFrame p95 5.0–6.1 ms，720p 和 1080p 源各跑 3 次（`.kh/tmp/evidence/pr3/perf-run*.json`）。
+      读出改走 WebGL2；每帧核对标识的 Y 字节，GPU 不可用时退回 CPU，标识不对就不出这一帧
 
 ## PR2 虚拟摄像头与帧环
 

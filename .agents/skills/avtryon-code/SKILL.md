@@ -24,8 +24,10 @@ description: How to write code in avtryon: where directories go, naming, layerin
 - `apps/ui` talks to `apps/host` only through `HostMessage`, defined twice with the same shape: `apps/ui/src/host.ts` and `apps/host/HostMessage.cs`. Change both in the same commit.
 - `apps/host` talks to `native/vcam` only through the shared memory frame ring (PR2): `Frame { width, height, format: NV12, timestampUs, seq }`.
 - Pixels are changed in one place only: the `apps/ui` compositor, before frames are read out. Host and DLL copy frames and never touch pixel content, so nothing can bypass the AI label.
+- The AI label has no options: no flag, config key, env var or UI text may hide, move, fade or skip it (lint `ai_label_switch`, hard zero). Frames leave only through `readFrame`, which copies the label in last. Outside `apps/ui/src/compositor/` nothing imports `nv12` or `nv12-gpu` (lint `compositor_boundary`).
 
 ## Commands
 
 - Build everything: `powershell -File build.ps1` (details in `avtryon-build`).
+- Unit and pixel tests (local Edge, headless): `pnpm -C apps/ui test`. Compositor perf gate (p95 <= 8 ms): `pnpm -C apps/ui test:perf`; it first runs `scripts/verify/test_video.py` to make person-free test videos.
 - Type check the UI: `pnpm -C apps/ui typecheck`. Browser preview without the host: `pnpm -C apps/ui dev` (http://127.0.0.1:5310).
