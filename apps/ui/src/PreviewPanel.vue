@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { Card } from './compositor/cards';
-import { createCompositor, type Readout } from './compositor/compositor';
-import { NV12_BYTES } from './compositor/nv12';
+import { NV12_BYTES, createCompositor, type Readout } from './compositor/compositor';
 
 // Local preview of exactly what other apps will receive (the compositor canvas, label included).
 // Camera and try-on sources arrive in PR4 / PR5; until then the three cards can be picked here.

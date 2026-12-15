@@ -2,6 +2,8 @@ import { drawCard, type Card } from './cards';
 import { LABEL_RECT, LABEL_TEXT } from './label';
 import { FRAME, UI_FONT, fitContain, type Size } from './layout';
 import { rgbaToNv12 } from './nv12';
+
+export { NV12_BYTES } from './nv12';
 import { createGpuNv12, type GpuNv12 } from './nv12-gpu';
 
 // The only place pixels are changed (avtryon-code layering). Every frame it produces carries the AI label:
@@ -41,7 +43,7 @@ export function createCompositor(
 ): Compositor {
   canvas.width = FRAME.width;
   canvas.height = FRAME.height;
-  // GPU-backed (no willReadFrequently): video draws stay on the GPU and the GPU readout copies the canvas texture.
+  // GPU-backed, so no willReadFrequently. Video draws stay on the GPU and the GPU readout copies the canvas texture.
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('2D canvas is not available');
   const ctx: CanvasRenderingContext2D = context;

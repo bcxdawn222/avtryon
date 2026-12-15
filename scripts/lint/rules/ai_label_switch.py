@@ -27,9 +27,9 @@ CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 WORD = re.compile(r"[A-Za-z0-9]+")
 COMMENT = re.compile(r"^\s*(//|/\*|\*|<!--|#(?!\s*(define|undef|if|ifdef|ifndef|elif)\b)|(?i:rem)\s|::)")
 CHINESE = re.compile(r"(关闭|隐藏|去掉|去除|移除|取消|不显示|不要|去)\s*(AI\s*)?(合成\s*)?(标识|水印)")
-FIX = ("reads as a switch for the AI label -- the label is on every frame with no way to turn it off, hide, move or "
-       "fade it (docs/compliance.md section 6): delete the option. If it is not about the AI label, rename it so "
-       "label/watermark is not paired with a show/hide word")
+FIX = ("reads as a switch for the AI label. The label is on every frame with no way to turn it off, hide, move or "
+       "fade it, see docs/compliance.md section 6. Delete the option. If it is not about the AI label, rename it so "
+       "label or watermark is not next to a show or hide word")
 
 
 def switch_words(line: str) -> list[str]:

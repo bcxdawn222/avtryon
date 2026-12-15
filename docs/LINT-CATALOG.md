@@ -17,6 +17,7 @@ Read first: `avtryon-code`
 | Check | Kind | What it blocks | Where it runs |
 |---|---|---|---|
 | `ai_label_switch.py` | check-lint | No switch for the AI label | Local: while writing, Local: before push, Remote: CI |
+| `compositor_boundary.py` | check-lint | Only the compositor converts frames to NV12 | Local: while writing, Local: before push, Remote: CI |
 
 ## Repo & process (Repo)
 

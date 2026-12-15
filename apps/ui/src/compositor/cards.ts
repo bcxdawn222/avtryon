@@ -1,7 +1,8 @@
 import { FRAME, UI_FONT } from './layout';
 
-// Full-frame pictures shown instead of a person: test (direction words + a counter that changes every frame),
-// connecting (before the first try-on frame), paused (try-on dropped and the original picture may not be shown).
+// Full-frame pictures shown instead of a person. The test card has direction words and a counter that changes every
+// frame. The connecting card shows before the first try-on frame. The paused card shows when try-on dropped and the
+// original picture may not be shown.
 export type Card = 'test' | 'connecting' | 'paused';
 
 const BACKGROUND = '#101114';

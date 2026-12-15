@@ -5,7 +5,7 @@ export const NV12_BYTES = (FRAME.width * FRAME.height * 3) / 2;
 
 /**
  * RGBA (canvas order) to NV12, BT.709 limited range (Y 16-235, UV 16-240), the usual matrix for HD webcams.
- * Integer coefficients are the BT.709 ones scaled by 65536 (exact for the primaries; at most 1 off on .5 ties).
+ * Integer coefficients are the BT.709 ones scaled by 65536. They are exact for the primaries and at most 1 off on .5 ties.
  * Each UV row of coefficients sums to 0 so grey stays at 128.
  * Width and height must be even.
  */
