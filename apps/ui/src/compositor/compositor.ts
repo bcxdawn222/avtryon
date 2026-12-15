@@ -2,12 +2,14 @@ import { drawCard, type Card } from './cards';
 import { LABEL_RECT, LABEL_TEXT } from './label';
 import { FRAME, UI_FONT, fitContain, type Size } from './layout';
 import { rgbaToNv12 } from './nv12';
+import { createGpuNv12, type GpuNv12 } from './nv12-gpu';
 
 // The only place pixels are changed (avtryon-code layering). Every frame it produces carries the AI label:
 // the label is copied in last inside renderFrame, and readFrame renders and reads in one synchronous call,
 // so nothing can draw over the label between the two.
 // The label is rendered once and copied with putImageData, which ignores transform, alpha, clip and compositing.
 // Drawing text every frame is not stable: Chrome switches text antialiasing once an image is drawn on the canvas.
+// readFrame also checks the label's Y bytes in every outgoing frame and throws rather than send a frame without them.
 
 export type Picture = HTMLVideoElement | HTMLCanvasElement | ImageBitmap;
 
@@ -18,6 +20,11 @@ export type Source =
 
 export type FrameInfo = { readonly seq: number; readonly drawn: 'camera' | 'result' | Card };
 
+/** gpu: WebGL2 converts the canvas to NV12 (fast); cpu: getImageData + rgbaToNv12 (fallback and reference). */
+export type Readout = 'gpu' | 'cpu';
+
+export type CompositorOptions = { readonly readout?: Readout };
+
 export interface Compositor {
   /** 1280x720 preview canvas; frames for other apps come only from readFrame. */
   readonly canvas: HTMLCanvasElement;
@@ -25,16 +32,22 @@ export interface Compositor {
   /** Draw the next frame (source, then the label) for the local preview. */
   renderFrame(): FrameInfo;
   /** Draw the next frame and read it out as NV12 into out (NV12_BYTES long). */
-  readFrame(out: Uint8Array): FrameInfo;
+  readFrame(out: Uint8Array): FrameInfo & { readonly readout: Readout };
 }
 
-export function createCompositor(canvas: HTMLCanvasElement = document.createElement('canvas')): Compositor {
+export function createCompositor(
+  canvas: HTMLCanvasElement = document.createElement('canvas'),
+  options: CompositorOptions = {},
+): Compositor {
   canvas.width = FRAME.width;
   canvas.height = FRAME.height;
-  const context = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  // GPU-backed (no willReadFrequently): video draws stay on the GPU and the GPU readout copies the canvas texture.
+  const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('2D canvas is not available');
   const ctx: CanvasRenderingContext2D = context;
   const label = renderLabel();
+  const labelY = lumaOf(label);
+  let gpu: GpuNv12 | null = options.readout === 'cpu' ? null : createGpuNv12();
   let source: Source = { kind: 'card', card: 'connecting' };
   let seq = 0;
 
@@ -55,9 +68,16 @@ export function createCompositor(canvas: HTMLCanvasElement = document.createElem
     renderFrame,
     readFrame(out) {
       const info = renderFrame();
+      if (gpu) {
+        if (gpu.convert(canvas, out) && labelIntact(out, labelY)) return { ...info, readout: 'gpu' };
+        // Lost context or a driver that changed the bytes: use the CPU readout from now on.
+        gpu.dispose();
+        gpu = null;
+      }
       const image = ctx.getImageData(0, 0, FRAME.width, FRAME.height);
       rgbaToNv12(image.data, FRAME.width, FRAME.height, out);
-      return info;
+      if (!labelIntact(out, labelY)) throw new Error('AI label bytes missing from the frame; frame withheld');
+      return { ...info, readout: 'cpu' };
     },
   };
 }
@@ -101,4 +121,20 @@ function renderLabel(): ImageData {
   ctx.textBaseline = 'middle';
   ctx.fillText(LABEL_TEXT, width / 2, height / 2 + 1, width - 16);
   return ctx.getImageData(0, 0, width, height);
+}
+
+/** Y plane of the label alone; LABEL_RECT starts on even coordinates, so these are its bytes in every frame. */
+function lumaOf(image: ImageData): Uint8Array {
+  const nv12 = new Uint8Array((image.width * image.height * 3) / 2);
+  rgbaToNv12(image.data, image.width, image.height, nv12);
+  return nv12.subarray(0, image.width * image.height);
+}
+
+function labelIntact(nv12: Uint8Array, expected: Uint8Array): boolean {
+  const { x, y, width, height } = LABEL_RECT;
+  for (let r = 0; r < height; r += 1) {
+    const row = (y + r) * FRAME.width + x;
+    for (let c = 0; c < width; c += 1) if (nv12[row + c] !== expected[r * width + c]) return false;
+  }
+  return true;
 }

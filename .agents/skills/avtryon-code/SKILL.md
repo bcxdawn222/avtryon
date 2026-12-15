@@ -29,4 +29,5 @@ description: How to write code in avtryon: where directories go, naming, layerin
 ## Commands
 
 - Build everything: `powershell -File build.ps1` (details in `avtryon-build`).
+- Unit and pixel tests (local Edge, headless): `pnpm -C apps/ui test`. Compositor perf gate (p95 <= 8 ms): `pnpm -C apps/ui test:perf`; it first runs `scripts/verify/test_video.py` to make person-free test videos.
 - Type check the UI: `pnpm -C apps/ui typecheck`. Browser preview without the host: `pnpm -C apps/ui dev` (http://127.0.0.1:5310).

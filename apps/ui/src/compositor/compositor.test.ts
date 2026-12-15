@@ -112,6 +112,18 @@ describe('compositor', () => {
     expect(run(inputs['result in label colour']!).info.drawn).toBe('result');
   });
 
+  it.each(['card test', 'camera 4:3 noise', 'result portrait noise'])('GPU and CPU readout give equal NV12 on %s', (name) => {
+    const gpu = createCompositor();
+    const cpu = createCompositor(undefined, { readout: 'cpu' });
+    gpu.setSource(inputs[name]!);
+    cpu.setSource(inputs[name]!);
+    const a = new Uint8Array(NV12_BYTES);
+    const b = new Uint8Array(NV12_BYTES);
+    expect(gpu.readFrame(a).readout).toBe('gpu');
+    expect(cpu.readFrame(b).readout).toBe('cpu');
+    expect(differing(a, b)).toBe(0);
+  });
+
   it('counts frames across renderFrame and readFrame', () => {
     const comp = createCompositor();
     expect(comp.renderFrame().seq).toBe(1);
