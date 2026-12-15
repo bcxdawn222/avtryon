@@ -44,4 +44,15 @@ python scripts/check-lint.py --ci
 - Native build fails or garbles paths under `音视频换装`: build through the ASCII junction (`build.ps1` does it).
 - A `.ps1` with Chinese text fails to parse in Windows PowerShell 5.1: keep scripts ASCII only.
 - `vue-tsc` cannot see a Vite `define` constant inside a template: assign it to a variable in `<script setup>` first.
+- `MSB1008: only one project can be specified` when calling `cmake --build ... -- /nologo /v:minimal` from Git Bash: MSYS rewrites arguments that start with `/` into paths. Prefix the command with `MSYS_NO_PATHCONV=1`, or run it through `build.ps1`.
+- Frame ring unit tests only: `ctest --test-dir out/vcam -C Release --output-on-failure` (`build.ps1` runs them after the vcam build).
+- Camera checks (from the ASCII root, camera installed): `out/vcam/Release/vcamctl.exe status` lists cameras and the CLSID;
+  `vcamctl.exe grab --seconds 10 [--dump f.nv12]` reads the camera like an app and prints fps, interval p50/p95 and
+  timestamp order; `ring_probe.exe --seconds 5` reads the ring file the host writes; `ring_feeder.exe --fps 17 --seconds 12`
+  writes the ring at a chosen rate to measure camera pacing (only while the host is not running).
+- Convert a dumped frame to PNG: `ffmpeg -f rawvideo -pix_fmt nv12 -s 1280x720 -i f.nv12 -frames:v 1 f.png`.
 - For each new one: the symptom, the cause, and how to avoid it now. Anything that can become a check goes to `kh-rule`.
+
+## Tools
+
+- `Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File <repo>/scripts/verify/vcam-install.ps1 -Dll <repo>/out/vcam/Release/avtryon_vcam.dll -User DOMAIN\user -Log <repo>/.kh/tmp/vcam-install.log", then out/vcam/Release/vcamctl.exe install (absolute <repo> paths: the elevated shell starts in System32)`: first time on a machine, or after the media source CLSID changes: registers the camera DLL in HKLM (admin, one UAC; dev only, release uses the PR7 installer).

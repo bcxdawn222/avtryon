@@ -9,8 +9,14 @@ declare module '*.vue' {
 }
 
 // Present only inside the WebView2 host.
+interface SharedBufferReceivedEvent extends Event {
+  getBuffer(): ArrayBuffer;
+  readonly additionalData: unknown;
+}
+
 interface HostWebView {
   postMessage(message: unknown): void;
+  addEventListener(type: 'sharedbufferreceived', listener: (event: SharedBufferReceivedEvent) => void): void;
 }
 
 interface Window {

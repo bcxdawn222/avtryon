@@ -37,8 +37,15 @@ if (Test-Path $uiOut) { Remove-Item -Recurse -Force $uiOut }
 Copy-Item -Recurse (Join-Path $root 'apps/ui/dist') $uiOut
 
 $vcamOut = Join-Path $out 'vcam'
-Step 'vcam configure' { cmake -S (Join-Path $root 'native/vcam') -B $vcamOut -G 'Visual Studio 17 2022' -A x64 | Out-Null }
+# wil archive: fetched with Windows TLS (CMake's curl may not trust the system store); CMake checks its SHA256.
+$wilArchive = Join-Path $out 'deps\wil-1.0.260126.7.tar.gz'
+if (-not (Test-Path $wilArchive)) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $wilArchive) | Out-Null
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/microsoft/wil/archive/refs/tags/v1.0.260126.7.tar.gz' -OutFile $wilArchive
+}
+Step 'vcam configure' { cmake -S (Join-Path $root 'native/vcam') -B $vcamOut -G 'Visual Studio 17 2022' -A x64 "-DWIL_ARCHIVE=$($wilArchive -replace '\\', '/')" | Out-Null }
 Step 'vcam build' { cmake --build $vcamOut --config Release -- /nologo /v:minimal }
+Step 'vcam test' { ctest --test-dir $vcamOut -C Release --output-on-failure | Out-Host }
 
 if ($Run) {
     $hostArgs = @()
