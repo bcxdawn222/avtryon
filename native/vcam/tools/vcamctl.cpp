@@ -16,12 +16,12 @@
 #include <vector>
 
 #include "frame_ring.h"
+#include "vcam_ids.h"
 
 namespace {
 
 constexpr DWORD kVideo = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
 constexpr wchar_t kName[] = L"avtryon Camera";
-constexpr wchar_t kClsid[] = L"{714A3E46-2D83-4312-BDD7-D4C23456BD84}";
 
 template <typename T>
 struct Com {
@@ -37,9 +37,15 @@ int Fail(const char* what, HRESULT hr) {
   return 2;
 }
 
+std::wstring ClsidText() {
+  wchar_t text[40] = {};
+  StringFromGUID2(avtryon::kCameraClsid, text, 40);
+  return text;
+}
+
 HRESULT Create(IMFVirtualCamera** camera) {
   return MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_System,
-                               MFVirtualCameraAccess_CurrentUser, kName, kClsid, nullptr, 0, camera);
+                               MFVirtualCameraAccess_CurrentUser, kName, ClsidText().c_str(), nullptr, 0, camera);
 }
 
 std::wstring Attr(IMFActivate* device, const GUID& key) {
@@ -86,7 +92,7 @@ int Status() {
     found = found || name.find(L"avtryon") != std::wstring::npos;
     std::printf("%s\"%s\"", i ? "," : "", Utf8(name).c_str());
   }
-  std::printf("],\"avtryon\":%s}\n", found ? "true" : "false");
+  std::printf("],\"avtryon\":%s,\"clsid\":\"%s\"}\n", found ? "true" : "false", Utf8(ClsidText()).c_str());
   return found ? 0 : 1;
 }
 

@@ -7,8 +7,9 @@
 #include "MediaSource.h"
 #include "Activator.h"
 
-// 714a3e46-2d83-4312-bdd7-d4c23456bd84 (avtryon, not the VCamSample prototype)
-GUID CLSID_VCam = { 0x714a3e46, 0x2d83, 0x4312, { 0xbd, 0xd7, 0xd4, 0xc2, 0x34, 0x56, 0xbd, 0x84 } };
+#include "vcam_ids.h"
+
+GUID CLSID_VCam = avtryon::kCameraClsid;
 HMODULE _hModule;
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD dwReason, LPVOID lpReserved)

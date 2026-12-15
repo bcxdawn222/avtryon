@@ -88,13 +88,22 @@ PR7  安装、升级、卸载、小范围试发                    installer/   
 
 ## PR2 虚拟摄像头与帧环
 
-- [ ] 阶段入口
-- [ ] 依赖 PR3 的测试卡。改动 `native/vcam/`、`apps/host/`（帧环写端、注册）
-- [ ] 看到的结果：宿主启动后系统出现「avtryon Camera」（系统会追加后缀），OBS 里看到合成器的测试卡；
-      宿主退出或崩溃后 1 秒内只输出暂停卡；全程不调 Stop
-- [ ] 阶段出口：边界核对（帧形状两端一致）、kh-unslop、solo-review
-- [ ] 单元：三槽读写、序号回绕、冲突丢帧  实机：OBS + PR0-E 通过的软件
-- [ ] 性能：分别喂 6 / 17 / 24 / 30fps，DLL 输出 29.8–30.2fps，交付间隔 p95 28–40ms，时间戳倒退 0
+- [x] 阶段入口
+- [x] 依赖 PR3 的测试卡。改动 `native/vcam/`、`apps/host/`（帧环写端、注册）
+- [x] 看到的结果：系统出现「avtryon Camera (Windows 虚拟摄像头)」，OBS 32.2.2 里看到合成器测试卡（带标识，30.0fps，CPU 0.4%）；
+      宿主被强制结束后约 0.7 秒只输出暂停卡；宿主从不调 Stop
+      做法：System 生命周期只注册一次（开发期 `scripts/verify/vcam-install.ps1` 要一次 UAC，正式由 PR7 安装包做）；
+      帧环是 ProgramData 下的映射文件（Frame Server 以 LocalService 跑在 session 0，看不到 `Local\` 对象），
+      3 个帧槽加 1 个暂停卡槽，暂停卡由合成器画好交给宿主写入，DLL 不画任何东西
+- [x] 阶段出口：边界核对（帧形状两端一致，lint `frame_ring_layout`）、kh-unslop、solo-review（单人降级评审，记在 `.kh/tmp/decisions.tsv`）
+- [x] 单元：`frame_ring_test` 56 项（三槽轮转、序号回绕、冲突丢帧、旧帧不当实时、重启不写读端在读的槽、
+      双线程 3865 次冲突全拦下 0 撕裂帧）
+- [x] 实机：OBS（`.kh/tmp/evidence/pr2/obs-avtryon-*.png`），`vcamctl grab` 截帧（`cam-live.png`、`cam-after-kill.png`）；
+      窗口最小化时页面照样 30.05fps 出帧。PR0-E（腾讯会议、微信对方端）要第二台设备，按负责人决定留到 PR4
+- [x] 性能：喂 6 / 17 / 24 / 30fps，摄像头输出 29.99 / 29.99 / 29.99 / 30.00fps，交付间隔 p95 33.69–33.77ms，
+      时间戳倒退 0（`.kh/tmp/evidence/pr2/grab-in*.json`）
+- 遗留：PR7 安装包把 DLL 放到只有管理员能写的目录（开发期目录给了当前用户写权限，有提权风险）；
+      宿主构建的 MSB3277（WindowsBase 4.0/5.0）从 PR1 就有，不影响运行，单独处理
 
 ## PR6a 首次同意与撤回（交互变化）
 

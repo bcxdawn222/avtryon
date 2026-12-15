@@ -19,9 +19,7 @@ class RingFeed {
   static constexpr LONGLONG kFrame100ns = 10000000 / 30;
 
   RingFeed() : black_(avtryon::ring::kFrameBytes) {
-    std::memset(black_.data(), 16, avtryon::ring::kWidth * avtryon::ring::kHeight);
-    std::memset(black_.data() + avtryon::ring::kWidth * avtryon::ring::kHeight, 128,
-                avtryon::ring::kFrameBytes - avtryon::ring::kWidth * avtryon::ring::kHeight);
+    avtryon::ring::Reader::Black(black_);
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
   }
 

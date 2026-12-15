@@ -50,6 +50,6 @@
 #include "wintrace.h"
 
 #pragma comment(lib, "mfsensorgroup")
-// 714a3e46-2d83-4312-bdd7-d4c23456bd84 (avtryon)
+// avtryon::kCameraClsid (include/vcam_ids.h)
 extern GUID CLSID_VCam;
 

@@ -109,6 +109,12 @@ class Reader {
   const std::vector<uint8_t>& frame() const { return frame_; }
   uint32_t seq() const { return seq_; }
 
+  /** Limited-range black NV12 (Y 16, UV 128): shown when there is no ring or no paused card. */
+  static void Black(std::vector<uint8_t>& nv12) {
+    std::memset(nv12.data(), 16, kWidth * kHeight);
+    std::memset(nv12.data() + kWidth * kHeight, 128, kFrameBytes - kWidth * kHeight);
+  }
+
  private:
   bool Copy(uint32_t slot, uint32_t* seq, uint64_t* ts) {
     const uint8_t* s = base_ + SlotOffset(slot);
@@ -119,11 +125,6 @@ class Reader {
     std::memcpy(scratch_.data(), s + kSlotHeaderBytes, kFrameBytes);
     std::atomic_thread_fence(std::memory_order_acquire);
     return Load<uint32_t>(s, kOffLock) == before;
-  }
-
-  static void Black(std::vector<uint8_t>& nv12) {
-    std::memset(nv12.data(), 16, kWidth * kHeight);
-    std::memset(nv12.data() + kWidth * kHeight, 128, kFrameBytes - kWidth * kHeight);
   }
 
   const uint8_t* base_;

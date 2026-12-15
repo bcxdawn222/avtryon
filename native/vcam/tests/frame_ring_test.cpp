@@ -1,4 +1,4 @@
-// Frame ring unit tests (PR2): rotation, stale -> paused card, seq wrap, conflict drop, restart, and a two-thread
+// Frame ring unit tests (PR2): rotation, the paused card after a stale frame, seq wrap, conflict drop, restart, and a two-thread
 // torn-frame check. Plain executable registered with CTest: exit code 0 = all checks passed.
 #include <atomic>
 #include <chrono>
