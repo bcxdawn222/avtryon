@@ -47,3 +47,7 @@ python scripts/check-lint.py --ci
 - `MSB1008: only one project can be specified` when calling `cmake --build ... -- /nologo /v:minimal` from Git Bash: MSYS rewrites arguments that start with `/` into paths. Prefix the command with `MSYS_NO_PATHCONV=1`, or run it through `build.ps1`.
 - Frame ring unit tests only: `ctest --test-dir out/vcam -C Release --output-on-failure` (`build.ps1` runs them after the vcam build).
 - For each new one: the symptom, the cause, and how to avoid it now. Anything that can become a check goes to `kh-rule`.
+
+## Tools
+
+- `Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File <repo>/scripts/verify/vcam-install.ps1 -Dll <repo>/out/vcam/Release/avtryon_vcam.dll -User DOMAIN\user -Log <repo>/.kh/tmp/vcam-install.log", then out/vcam/Release/vcamctl.exe install (absolute <repo> paths: the elevated shell starts in System32)`: first time on a machine, or after the media source CLSID changes: registers the camera DLL in HKLM (admin, one UAC; dev only, release uses the PR7 installer).
