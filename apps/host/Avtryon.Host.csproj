@@ -12,4 +12,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
   </ItemGroup>
+  <!-- The WebView2 package always references its WPF control, which pulls in WindowsBase 4.0 (MSB3277) and ships an
+       unused DLL. The host is WinForms only. The package adds the reference after this file, so drop it in a target. -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>
