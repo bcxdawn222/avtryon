@@ -78,8 +78,14 @@ PR2 与 PR3 改不同目录，可以并行。PR4、PR5 改变交互，合并前�
       重跑：`D:\dev\proto\keysrv-start-shanshang.ps1`，再 `POINTS_LIMIT=300 node run.mjs`。
 - [ ] B Xmax 链路：用现有国内站密钥在浏览器里跑一次 `createXmaxSession`，拿到 `onResultTrack`。
       记录：首帧耗时、端到端延迟 `endToEndDelayMs`、下行帧率、每分钟积分消耗。
-- [ ] C 帧桥：WebView2 页面把 1280x720 画布每帧经 SharedBuffer 发给 .NET 宿主。
+- [x] C 帧桥：WebView2 页面把 1280x720 画布每帧经 SharedBuffer 发给 .NET 宿主。
       通过标准：30fps 持续 60 秒，单帧传输 p95 < 8ms，CPU 占用记下来。
+- [x] C 结果（2026-12-15）：原型在 `D:\dev\proto\framebridge`，WebView2 运行时 158、SDK 1.0.4402.50，画的是合成测试画面，不含视频解码。
+      两种做法各跑 60 秒，都收到 1797 帧，29.7–29.9fps，序号无断档。
+      `nv12`（页面里转 NV12，每帧 1.4MB）：页面写入 p95 4.2ms，宿主读 0.13ms，合计 p95 4.44ms；CPU 宿主 1.3%、WebView2 32.6%（单核百分比，本机 32 核）。
+      `rgba`（页面写 RGBA，宿主转）：页面写入 p95 2.0ms，宿主转换 p95 2.05ms，合计 p95 4.36ms；CPU 宿主 6.5%、WebView2 28.9%。
+      选 `nv12`：各层只有一种帧形状，宿主只拷贝、不碰像素；代价是页面主线程每帧多约 2ms（占 33ms 预算的 13%）。
+      未证明：画布里画真实视频和 Xmax 结果轨道时，读回（getImageData）会不会变慢，PR3 的性能项复测。
 - [ ] 结论：三项各写一行「成立 / 不成立 + 数字」；有不成立的，改结构再往下走
 
 ## PR1 骨架
