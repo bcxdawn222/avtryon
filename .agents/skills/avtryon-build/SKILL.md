@@ -44,4 +44,6 @@ python scripts/check-lint.py --ci
 - Native build fails or garbles paths under `音视频换装`: build through the ASCII junction (`build.ps1` does it).
 - A `.ps1` with Chinese text fails to parse in Windows PowerShell 5.1: keep scripts ASCII only.
 - `vue-tsc` cannot see a Vite `define` constant inside a template: assign it to a variable in `<script setup>` first.
+- `MSB1008: only one project can be specified` when calling `cmake --build ... -- /nologo /v:minimal` from Git Bash: MSYS rewrites arguments that start with `/` into paths. Prefix the command with `MSYS_NO_PATHCONV=1`, or run it through `build.ps1`.
+- Frame ring unit tests only: `ctest --test-dir out/vcam -C Release --output-on-failure` (`build.ps1` runs them after the vcam build).
 - For each new one: the symptom, the cause, and how to avoid it now. Anything that can become a check goes to `kh-rule`.

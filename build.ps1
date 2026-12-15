@@ -39,6 +39,7 @@ Copy-Item -Recurse (Join-Path $root 'apps/ui/dist') $uiOut
 $vcamOut = Join-Path $out 'vcam'
 Step 'vcam configure' { cmake -S (Join-Path $root 'native/vcam') -B $vcamOut -G 'Visual Studio 17 2022' -A x64 | Out-Null }
 Step 'vcam build' { cmake --build $vcamOut --config Release -- /nologo /v:minimal }
+Step 'vcam test' { ctest --test-dir $vcamOut -C Release --output-on-failure | Out-Host }
 
 if ($Run) {
     $hostArgs = @()
