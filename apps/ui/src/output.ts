@@ -73,5 +73,5 @@ function emit(): void {
   const info = compositor.readFrame(slotOf(shared, slot));
   readout.value = info.readout;
   sent += 1;
-  postToHost({ t: 'frame', seq: info.seq, slot });
+  postToHost({ t: 'frame', seq: info.seq >>> 0, slot });
 }

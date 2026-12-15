@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import type { Card } from './compositor/cards';
-import { NV12_BYTES, createCompositor, type Readout } from './compositor/compositor';
+import { compositor, readout, setSource, sharedWithHost } from './output';
 
-// Local preview of exactly what other apps will receive (the compositor canvas, label included).
+// Local preview of exactly what other apps receive: the output compositor's canvas, label included.
 // Camera and try-on sources arrive in PR4 / PR5; until then the three cards can be picked here.
 const cards: { card: Card; name: string }[] = [
   { card: 'test', name: '测试卡' },
@@ -13,35 +13,16 @@ const cards: { card: Card; name: string }[] = [
 
 const host = ref<HTMLDivElement>();
 const current = ref<Card>('test');
-const readout = ref<Readout | '检测中'>('检测中');
-const compositor = createCompositor();
-const probe = new Uint8Array(NV12_BYTES);
-let frame = 0;
-let lastProbe = 0;
 
 function pick(card: Card): void {
   current.value = card;
-  compositor.setSource({ kind: 'card', card });
-}
-
-function tick(now: number): void {
-  // Once a second read a full frame too, so the preview reports which readout path this machine uses.
-  if (now - lastProbe > 1000) {
-    lastProbe = now;
-    readout.value = compositor.readFrame(probe).readout;
-  } else {
-    compositor.renderFrame();
-  }
-  frame = requestAnimationFrame(tick);
+  setSource({ kind: 'card', card });
 }
 
 onMounted(() => {
   host.value?.append(compositor.canvas);
   pick('test');
-  frame = requestAnimationFrame(tick);
 });
-
-onBeforeUnmount(() => cancelAnimationFrame(frame));
 </script>
 
 <template>
@@ -50,7 +31,10 @@ onBeforeUnmount(() => cancelAnimationFrame(frame));
       <button v-for="c in cards" :key="c.card" :class="{ on: c.card === current }" @click="pick(c.card)">{{ c.name }}</button>
     </div>
     <div ref="host" class="screen"></div>
-    <p class="meta">对方看到的画面 · 1280×720 · 读出：{{ readout }}</p>
+    <p class="meta">
+      对方看到的画面 · 1280×720 · 30fps ·
+      {{ sharedWithHost ? `已送往虚拟摄像头，读出：${readout ?? '…'}` : '只在本页预览（没有宿主）' }}
+    </p>
   </section>
 </template>
 

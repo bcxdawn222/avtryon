@@ -19,6 +19,7 @@ add_test(NAME frame_ring COMMAND frame_ring_test)
 add_executable(ring_probe tools/ring_probe.cpp)
 target_include_directories(ring_probe PRIVATE include)
 target_compile_definitions(ring_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(ring_probe PRIVATE winmm)
 
 if(MSVC)
   target_compile_options(avtryon_vcam PRIVATE /W4 /permissive- /utf-8)

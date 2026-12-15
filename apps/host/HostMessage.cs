@@ -13,9 +13,17 @@ abstract record HostMessage
         return t.GetString() switch
         {
             "ready" => new Ready(root.GetProperty("ui").GetString() ?? ""),
+            "frame" => new FrameSent(root.GetProperty("seq").GetUInt32(), root.GetProperty("slot").GetInt32()),
+            "pausedCard" => new PausedCardSent(root.GetProperty("slot").GetInt32()),
             _ => null,
         };
     }
 }
 
 sealed record Ready(string UiVersion) : HostMessage;
+
+/// <summary>The page put frame Seq into shared buffer slot Slot (0-2).</summary>
+sealed record FrameSent(uint Seq, int Slot) : HostMessage;
+
+/// <summary>The page put the paused card into shared buffer slot Slot (3).</summary>
+sealed record PausedCardSent(int Slot) : HostMessage;

@@ -1,7 +1,9 @@
 // Read-only probe of the real frame ring file with the same Reader the camera uses.
 //   ring_probe.exe [--seconds N] [--path P]
 // Samples at 30 Hz like the camera and prints one JSON line: what it read, frames per second, content changes.
+// writerFps comes from the seq advance, so it does not depend on how often the probe samples.
 #include <windows.h>
+#include <timeapi.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -45,8 +47,11 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("{\"error\":\"cannot map ring\",\"win32\":%lu}\n", GetLastError());
     return 2;
   }
+  timeBeginPeriod(1);  // Sleep(33) would otherwise last about 46 ms (15.6 ms timer steps)
   Reader reader(base);
   const bool layout = reader.LayoutMatches();
+  const auto latestSeq = [&] { return static_cast<uint32_t>(Load<uint64_t>(base, kOffLatest) >> 32); };
+  const uint32_t firstSeq = latestSeq();
   int fresh = 0, repeat = 0, paused = 0, conflict = 0, changes = 0;
   uint64_t lastPrint = 0;
   const uint64_t start = NowUs(), end = start + static_cast<uint64_t>(seconds * 1e6);
@@ -63,9 +68,11 @@ int wmain(int argc, wchar_t** argv) {
     Sleep(33);
   }
   const double elapsed = (NowUs() - start) / 1e6;
-  std::printf("{\"layout\":%s,\"writerPid\":%u,\"seconds\":%.2f,\"fresh\":%d,\"freshFps\":%.2f,\"repeat\":%d,"
-              "\"paused\":%d,\"conflict\":%d,\"contentChanges\":%d,\"lastSeq\":%u}\n",
-              layout ? "true" : "false", Load<uint32_t>(base, kOffWriterPid), elapsed, fresh, fresh / elapsed, repeat, paused,
-              conflict, changes, reader.seq());
+  const uint32_t advanced = latestSeq() - firstSeq;
+  timeEndPeriod(1);
+  std::printf("{\"layout\":%s,\"writerPid\":%u,\"seconds\":%.2f,\"writerFps\":%.2f,\"fresh\":%d,\"freshFps\":%.2f,"
+              "\"repeat\":%d,\"paused\":%d,\"conflict\":%d,\"contentChanges\":%d,\"lastSeq\":%u}\n",
+              layout ? "true" : "false", Load<uint32_t>(base, kOffWriterPid), elapsed, advanced / elapsed, fresh,
+              fresh / elapsed, repeat, paused, conflict, changes, reader.seq());
   return layout ? 0 : 3;
 }
