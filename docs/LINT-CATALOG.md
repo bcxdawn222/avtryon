@@ -16,6 +16,7 @@ Read first: `avtryon-code`
 
 | Check | Kind | What it blocks | Where it runs |
 |---|---|---|---|
+| `ai_label_switch.py` | check-lint | No switch for the AI label | Local: while writing, Local: before push, Remote: CI |
 
 ## Repo & process (Repo)
 

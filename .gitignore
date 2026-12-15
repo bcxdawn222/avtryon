@@ -19,3 +19,10 @@ out/
 bin/
 obj/
 *.user
+
+# Vitest browser failure screenshots
+__screenshots__/
+.vitest-attachments/
+
+# Generated test media (scripts/verify/test_video.py)
+apps/ui/test-media/
