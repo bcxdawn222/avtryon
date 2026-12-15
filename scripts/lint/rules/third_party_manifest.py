@@ -38,7 +38,7 @@ def repo_files(pattern: str) -> list[str]:
 def actual() -> dict[tuple[str, str], str]:
     """(kind, key) -> version (or '' when there is no version to compare) for everything the repo really uses."""
     found: dict[tuple[str, str], str] = {}
-    for csproj in repo_files("apps/**/*.csproj"):
+    for csproj in repo_files("apps/host/*.csproj"):
         for name, version in PACKAGE_REF.findall(read(csproj)):
             found[("nuget", name)] = version
     for cmake in repo_files("native/**/CMakeLists.txt"):

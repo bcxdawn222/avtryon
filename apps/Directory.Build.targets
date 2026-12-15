@@ -1,0 +1,10 @@
+<Project>
+  <!-- The WebView2 package always references its WPF control, which pulls in WindowsBase 4.0 (MSB3277) and ships an
+       unused DLL. The host is WinForms only. The package adds the reference after the project file is read, so drop it
+       in a target. Lives here so the host and its test project both get it. -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

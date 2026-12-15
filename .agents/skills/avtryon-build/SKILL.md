@@ -46,6 +46,8 @@ python scripts/check-lint.py --ci
 - `vue-tsc` cannot see a Vite `define` constant inside a template: assign it to a variable in `<script setup>` first.
 - `MSB1008: only one project can be specified` when calling `cmake --build ... -- /nologo /v:minimal` from Git Bash: MSYS rewrites arguments that start with `/` into paths. Prefix the command with `MSYS_NO_PATHCONV=1`, or run it through `build.ps1`.
 - Frame ring unit tests only: `ctest --test-dir out/vcam -C Release --output-on-failure` (`build.ps1` runs them after the vcam build).
+- Host unit tests only: `dotnet test apps/host.tests -c Release` (`build.ps1` runs them after the host build). The test project is not shipped, so its packages stay out of `third_party/native.json`.
+- Diagnostics log of a run: `%LOCALAPPDATA%\avtryon\logs\avtryon-*.jsonl` (local only, 7 days / 20 MB). Start the host with `--log-dir <dir>` to keep a check's log apart from the real one.
 - Camera checks (from the ASCII root, camera installed): `out/vcam/Release/vcamctl.exe status` lists cameras and the CLSID;
   `vcamctl.exe grab --seconds 10 [--dump f.nv12]` reads the camera like an app and prints fps, interval p50/p95 and
   timestamp order; `ring_probe.exe --seconds 5` reads the ring file the host writes; `ring_feeder.exe --fps 17 --seconds 12`

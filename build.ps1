@@ -40,6 +40,7 @@ Step 'ui build' { pnpm -C (Join-Path $root 'apps/ui') build }
 
 $hostOut = Join-Path $out 'host'
 Step 'host build' { dotnet build (Join-Path $root 'apps/host') -c Release -o $hostOut -nologo -v q }
+Step 'host test' { dotnet test (Join-Path $root 'apps/host.tests') -c Release -nologo -v q | Out-Host }
 $uiOut = Join-Path $hostOut 'ui'
 if (Test-Path $uiOut) { Remove-Item -Recurse -Force $uiOut }
 Copy-Item -Recurse (Join-Path $root 'apps/ui/dist') $uiOut

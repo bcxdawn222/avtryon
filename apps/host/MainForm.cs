@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -11,20 +12,36 @@ sealed class MainForm : Form
     const uint SharedSlots = FrameRing.FrameSlots + 1;
     // Keep the page's 30 fps timer running while the window is minimized or covered.
     const string BrowserArgs = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+    // One diagnostics line per 10 s of frames.
+    const int StatsIntervalMs = 10_000;
 
     readonly HostOptions options;
+    readonly DiagLog log;
+    readonly long started;
     readonly WebView2 web = new() { Dock = DockStyle.Fill };
+    readonly FrameStats stats = new();
+    readonly System.Windows.Forms.Timer statsTimer = new() { Interval = StatsIntervalMs };
+    long statsSince = Stopwatch.GetTimestamp();
     FrameRing? ring;
     CoreWebView2SharedBuffer? shared;
 
-    public MainForm(HostOptions options)
+    public MainForm(HostOptions options, DiagLog log, long started)
     {
         this.options = options;
+        this.log = log;
+        this.started = started;
         Text = "avtryon";
         ClientSize = new Size(1280, 800);
         Controls.Add(web);
+        statsTimer.Tick += (_, _) => FlushStats();
         Load += async (_, _) => await StartAsync();
-        FormClosed += (_, _) => { shared?.Dispose(); ring?.Dispose(); };
+        FormClosed += (_, _) =>
+        {
+            statsTimer.Dispose();
+            FlushStats();
+            shared?.Dispose();
+            ring?.Dispose();
+        };
     }
 
     async Task StartAsync()
@@ -32,21 +49,27 @@ sealed class MainForm : Form
         string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "avtryon", "webview2");
         var env = await CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = BrowserArgs });
         await web.EnsureCoreWebView2Async(env);
+        Reached(Stage.WebView2Ready);
         var core = web.CoreWebView2;
         try
         {
             ring = FrameRing.Open(options.RingPath ?? FrameRing.DefaultPath);
+            Reached(Stage.RingOpened);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            log.Write(new Failure(ErrorCode.RingOpenFailed, e.HResult));
             WriteStatus("failed", "", null, env.BrowserVersionString, "frame ring: " + e.Message);
         }
         shared = env.CreateSharedBuffer(SharedSlots * FrameRing.FrameBytes);
         core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson, env.BrowserVersionString);
         core.NavigationCompleted += (_, e) =>
         {
-            if (!e.IsSuccess) WriteStatus("failed", core.Source, null, env.BrowserVersionString, e.WebErrorStatus.ToString());
+            if (e.IsSuccess) return;
+            log.Write(new Failure(ErrorCode.NavigationFailed, (int)e.WebErrorStatus));
+            WriteStatus("failed", core.Source, null, env.BrowserVersionString, e.WebErrorStatus.ToString());
         };
+        statsTimer.Start();
 
         Uri target = options.UiUrl ?? MapBundledUi(core);
         core.Navigate(target.ToString());
@@ -59,6 +82,15 @@ sealed class MainForm : Form
         return new Uri($"https://{BundledHost}/index.html");
     }
 
+    void Reached(Stage stage) => log.Write(new StageTimed(stage, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds));
+
+    void FlushStats()
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (stats.Drain(Stopwatch.GetElapsedTime(statsSince, now)) is Frames frames) log.Write(frames);
+        statsSince = now;
+    }
+
     void OnMessage(string json, string webview2)
     {
         switch (HostMessage.Parse(json))
@@ -66,13 +98,23 @@ sealed class MainForm : Form
             case Ready ready:
                 if (ring is not null && shared is not null)
                     web.CoreWebView2.PostSharedBufferToScript(shared, CoreWebView2SharedBufferAccess.ReadWrite, null);
+                Reached(Stage.PageReady);
+                log.Write(new Page(ready.UiVersion, webview2));
                 WriteStatus("ready", web.CoreWebView2.Source, ready.UiVersion, webview2, null);
                 break;
             case FrameSent frame when frame.Slot is >= 0 and < (int)FrameRing.FrameSlots:
+                stats.Frame(frame.Seq, (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds - frame.At);
                 ring?.Write(frame.Seq, SharedSlot(frame.Slot));
                 break;
             case PausedCardSent paused when paused.Slot == (int)FrameRing.PausedSlot:
                 ring?.WritePaused(SharedSlot(paused.Slot));
+                break;
+            case FrameFailed:
+                stats.FrameError();
+                break;
+            default:
+                // Unknown, malformed, or a slot out of range: counted, never thrown back into WebView2.
+                stats.Rejected();
                 break;
         }
     }
