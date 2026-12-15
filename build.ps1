@@ -21,10 +21,13 @@ if ($PSScriptRoot -match '[^\x00-\x7F]') {
 $root = $PSScriptRoot
 $out = Join-Path $root 'out'
 
-# A running host locks out\host\avtryon.exe and the host build then fails after ten copy retries.
+# A running host locks out\host\avtryon.exe and the host build then fails after ten copy retries. Test the lock itself:
+# Windows reports the process path through the junction's target, so comparing paths does not work.
 $hostExe = Join-Path $out 'host\avtryon.exe'
-$running = Get-Process avtryon -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $hostExe }
-if ($running) { throw "avtryon.exe is running (pid $($running.Id -join ', ')); close it before building" }
+if (Test-Path $hostExe) {
+    try { [IO.File]::Open($hostExe, 'Open', 'ReadWrite', 'None').Close() }
+    catch { throw "out\host\avtryon.exe is in use (running avtryon pid: $((Get-Process avtryon -ErrorAction SilentlyContinue).Id -join ', ')); close it before building" }
+}
 function Step($name, [scriptblock]$body) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     & $body
