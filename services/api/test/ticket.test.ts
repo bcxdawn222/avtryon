@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { newTicketId, openTicket, sealTicket, type Ticket } from '../src/ticket.ts';
 
 const SECRET = 'a'.repeat(32);
-const ticket: Ticket = { key: 'tk-temporary', accountId: 7, expiresAt: 1_000_000, model: 'x2.1', id: newTicketId() };
+const ticket: Ticket = { key: 'tk-temporary', accountId: 7, expiresAt: 1_000_000, model: 'x2.1', id: newTicketId(), scope: 'tryon', refHash: null };
+const HASH = 'a'.repeat(64);
 
 test('a sealed ticket opens to the same fields and does not show the key', () => {
   const token = sealTicket(SECRET, ticket);
@@ -31,4 +32,12 @@ test('sealing refuses an invalid ticket', () => {
   assert.throws(() => sealTicket(SECRET, { ...ticket, key: '' }));
   assert.throws(() => sealTicket(SECRET, { ...ticket, accountId: 0 }));
   assert.throws(() => sealTicket(SECRET, { ...ticket, id: 'short' }));
+  assert.throws(() => sealTicket(SECRET, { ...ticket, scope: 'character', refHash: null }), 'a character ticket names its picture');
+  assert.throws(() => sealTicket(SECRET, { ...ticket, scope: 'character', refHash: 'not-a-hash' }));
+  assert.throws(() => sealTicket(SECRET, { ...ticket, refHash: HASH }), 'a tryon ticket names none');
+});
+
+test('a character ticket keeps its scope and picture hash', () => {
+  const character: Ticket = { ...ticket, scope: 'character', refHash: HASH };
+  assert.deepEqual(openTicket(SECRET, sealTicket(SECRET, character), 0), { ok: true, ticket: character });
 });

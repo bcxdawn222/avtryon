@@ -1,11 +1,15 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { accountFor, login } from './accounts.ts';
 import { sqliteBook } from './book.ts';
+import {
+  characterUrl, imageTypeOf, listCharacters, liveCount, markUploaded, MAX_CHARACTERS, MAX_IMAGE_BYTES, recordConfirmation, removeCharacter,
+  sha256Hex, STATEMENT_TEXT, STATEMENT_VERSION,
+} from './character.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { createForwarder, type Endpoint } from './proxy.ts';
-import { newTicketId, sealTicket } from './ticket.ts';
-import { issueTemporaryKey, UpstreamError } from './xmax.ts';
+import { newTicketId, sealTicket, type Scope } from './ticket.ts';
+import { IMAGE_TYPES, issueTemporaryKey, uploadImage, UpstreamError } from './xmax.ts';
 
 export type AppDeps = {
   readonly config: Config;
@@ -38,6 +42,7 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
   const forward = createForwarder({ config, book, fetchImpl, now });
   const loginLimit = limiter(10, 60_000, now);
   const ticketLimit = limiter(6, 60_000, now);
+  const uploadLimit = limiter(10, 60 * 60_000, now);
 
   // The SDK sends DELETE and PUT with a JSON content type and no body.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
@@ -49,6 +54,9 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
       done(Object.assign(new Error('bad JSON'), { statusCode: 400 }), undefined);
     }
   });
+
+  // A character picture arrives as the request body itself.
+  app.addContentTypeParser(Object.keys(IMAGE_TYPES), { parseAs: 'buffer', bodyLimit: MAX_IMAGE_BYTES }, (_req, body, done) => done(null, body));
 
   // Only the listed pages may call. The bundled page is https://app.avtryon, the API may be on loopback, so Chromium
   // asks for private network access in the preflight.
@@ -93,16 +101,67 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
     return config.garments;
   });
 
+  // Become the person in a picture (plan PR5d, compliance section 6). The statement is shown for each picture, and the
+  // upload carries the version the person confirmed; the confirmation is recorded before anything is uploaded.
+  app.get('/api/characters/statement', async () => ({ version: STATEMENT_VERSION, text: STATEMENT_TEXT }));
+
+  app.get('/api/characters', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    return listCharacters(db, account.id);
+  });
+
+  app.post('/api/characters', { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    if ((req.query as { statement?: unknown }).statement !== STATEMENT_VERSION) {
+      return fail(reply, 409, 'STATEMENT_CHANGED', '确认说明有更新，请重新阅读后再确认');
+    }
+    const image = req.body;
+    const type = Buffer.isBuffer(image) ? imageTypeOf(image, String(req.headers['content-type'] ?? '')) : null;
+    if (!type || !Buffer.isBuffer(image)) return fail(reply, 415, 'UNSUPPORTED_IMAGE', '只支持 JPG、PNG、WebP 图片');
+    if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
+    if (liveCount(db, account.id) >= MAX_CHARACTERS) return fail(reply, 409, 'TOO_MANY_CHARACTERS', `最多存 ${MAX_CHARACTERS} 张人物图，先删掉不用的`);
+    if (!uploadLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '上传太频繁，请稍后再试');
+    const id = recordConfirmation(db, account.id, sha256Hex(image), STATEMENT_VERSION, now());
+    try {
+      const url = await uploadImage(config, fetchImpl, now(), image, type);
+      markUploaded(db, id, url, now());
+      return { id, url, createdAt: now() };
+    } catch (error) {
+      if (error instanceof UpstreamError) return fail(reply, 502, 'UPLOAD_FAILED', '图片上传失败，请重试');
+      throw error;
+    }
+  });
+
+  app.delete('/api/characters/:id', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || !removeCharacter(db, account.id, id, now())) return fail(reply, 404, 'NO_SUCH_CHARACTER', '找不到这张人物图');
+    return { ok: true };
+  });
+
   app.post('/api/ticket', async (req, reply) => {
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
+    // { character: id } asks for a ticket bound to that picture; no body is a try-on ticket.
+    const asked = (req.body as { character?: unknown } | undefined)?.character;
+    let scope: Scope = 'tryon';
+    let refHash: string | null = null;
+    if (asked !== undefined) {
+      const url = typeof asked === 'number' && Number.isSafeInteger(asked) ? characterUrl(db, account.id, asked) : null;
+      if (!url) return fail(reply, 404, 'NO_SUCH_CHARACTER', '找不到这张人物图');
+      scope = 'character';
+      refHash = sha256Hex(url);
+    }
     if (account.balanceMs <= 0) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
     if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     if (!ticketLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '取凭证太频繁，请稍后再试');
     try {
       const { key, expiresAt } = await issueTemporaryKey(config, fetchImpl, now());
-      const ticket = sealTicket(config.ticketSecret, { key, accountId: account.id, expiresAt, model: config.xmax.model, id: newTicketId() });
-      return { ticket, expiresAt, model: config.xmax.model };
+      const ticket = sealTicket(config.ticketSecret, { key, accountId: account.id, expiresAt, model: config.xmax.model, id: newTicketId(), scope, refHash });
+      return { ticket, expiresAt, model: config.xmax.model, scope };
     } catch (error) {
       if (error instanceof UpstreamError) return fail(reply, 502, 'ENGINE_UNAVAILABLE', '换装服务暂时不可用');
       throw error;

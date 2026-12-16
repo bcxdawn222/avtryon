@@ -155,6 +155,16 @@ PR7  安装、升级、卸载、小范围试发                    installer/   
 - [ ] 合规（docs/compliance.md 第 6 节）：每张图上传前单独确认「图中是我本人、原创或虚构形象，或已取得图中本人同意」，
       记录图片哈希和确认时间；不确认不上传。标识照旧烧在每一帧
 - [ ] 不做付费效果实测（负责人 12-16 在 #202 决定：直接开发）
+- 单元（2026-12-17 拆分）：
+  - U1 服务端人物图：`GET /api/characters/statement` 给确认文本和版本（版本由文本摘要决定）；
+    `POST /api/characters?statement=<版本>` 收图片本体（JPG/PNG/WebP，≤ 5MB，校验文件头），先写确认记录
+    （账号、图片 sha256、文本版本、确认时间），再经 `/cos/sts` 传到 Xmax 的 COS；没有当前版本的确认就不上传。
+    `GET /api/characters` 列自己的图，`DELETE /api/characters/:id` 从列表移除（COS 上的文件暂不删，记为已知限制）
+  - U2 票据 scope：`POST /api/ticket` 可带 `{ character: id }`，票据加 `scope` 和参考图地址的 sha256；
+    relay 里 tryon 照旧对衣服白名单，character 要求参考图地址哈希等于票据里的；旧票据按 tryon 处理
+  - U3 页面：「换衣服 / 换成图片里的人」两种模式；每张图单独确认后才上传；`link.ts` 改为收 prompt + 参考图；
+    换人 prompt 照闪裳 `视频中角色替换成参考图中角色`，模型同为 `x2.1`
+  - U4 假上游测试（COS 上传、确认记录、票据 scope、relay 哈希）；门禁、构建通过后提交，等负责人看界面
 
 ## PR5c 声画实测与补偿
 
