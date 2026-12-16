@@ -99,24 +99,24 @@ onMounted(load);
 .account-panel { max-width: 820px; display: flex; flex-direction: column; gap: 16px; }
 .account-panel h2 { margin: 0; font-size: 20px; }
 .account-panel h3 { margin: 0 0 8px; font-size: 16px; }
-.card { padding: 16px 20px; border: 1px solid #3c4043; border-radius: 10px; background: #16181d; }
+.card { padding: 16px 20px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-panel); }
 .summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
 .info { display: flex; flex-wrap: wrap; gap: 32px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
-.label { color: #9aa0a6; font-size: 13px; }
+.label { color: var(--text-secondary); font-size: 13px; }
 .value { font-size: 18px; font-weight: 600; }
-.value.accent { color: #8ab4f8; }
+.value.accent { color: var(--accent); }
 .actions { display: flex; gap: 8px; }
-button { padding: 6px 14px; border: 1px solid #3c4043; border-radius: 6px; background: #1d2026; color: #e6e6e6; font: inherit; cursor: pointer; }
+button { padding: 6px 14px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font: inherit; cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
-button.danger { border-color: #f28b82; background: none; color: #f28b82; }
-.note { margin: 0; color: #9aa0a6; font-size: 14px; }
-.problem { margin: 0; color: #f28b82; font-size: 14px; }
+button.danger { border-color: var(--danger); background: none; color: var(--danger); }
+.note { margin: 0; color: var(--text-secondary); font-size: 14px; }
+.problem { margin: 0; color: var(--danger); font-size: 14px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { padding: 8px 10px; border-bottom: 1px solid #2b2e36; text-align: left; }
-th { color: #9aa0a6; font-weight: 500; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
 tbody tr:last-child td { border-bottom: 0; }
 .status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; }
-.status.open { background: rgb(138 180 248 / 0.16); color: #8ab4f8; }
-.status.closed { background: rgb(154 160 166 / 0.16); color: #9aa0a6; }
+.status.open { background: var(--accent-soft); color: var(--accent); }
+.status.closed { background: var(--border-subtle); color: var(--text-secondary); }
 </style>

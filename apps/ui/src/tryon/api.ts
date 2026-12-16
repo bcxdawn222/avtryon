@@ -59,7 +59,10 @@ export function createApi(
     const data = (await res.json().catch(() => null)) as { code?: string; message?: string } | null;
     if (!res.ok) {
       if (res.status === 401 && path !== '/login') signOut();
-      throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.message ?? `请求失败（${res.status}）`);
+      // Only our own errors carry a code and a message written for people; anything else (a framework 404 from an
+      // older service, a proxy page) gets a plain Chinese line instead of its raw text.
+      if (data?.code && data.message) throw new ApiError(res.status, data.code, data.message);
+      throw new ApiError(res.status, 'HTTP_ERROR', res.status === 404 ? 'avtryon 服务版本不对，请重启服务后再试' : `请求失败（${res.status}）`);
     }
     return data as T;
   }

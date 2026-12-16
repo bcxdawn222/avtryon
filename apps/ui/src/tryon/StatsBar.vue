@@ -30,9 +30,9 @@ const view = computed(() => formatStats(tryon.stats.value));
   align-items: center;
   gap: 6px;
   margin: 8px 0 0;
-  color: #9aa0a6;
+  color: var(--text-secondary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.stats-bar .sep { color: #5f6368; }
+.stats-bar .sep { color: var(--text-muted); }
 </style>

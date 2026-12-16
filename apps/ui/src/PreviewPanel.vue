@@ -87,11 +87,11 @@ onMounted(async () => {
 <style>
 .preview { min-width: 0; }
 .controls { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.controls select, .controls button { padding: 6px 12px; border: 1px solid #3c4043; border-radius: 6px; background: #1d2026; color: #e6e6e6; font: inherit; }
+.controls select, .controls button { padding: 6px 12px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font: inherit; }
 .controls button { cursor: pointer; }
-.controls button.primary { border-color: #8ab4f8; color: #8ab4f8; }
+.controls button.primary { border-color: var(--accent); color: var(--accent); }
 .controls button:disabled, .controls select:disabled { opacity: 0.5; cursor: default; }
-.controls .status { color: #9aa0a6; font-size: 13px; }
+.controls .status { color: var(--text-secondary); font-size: 13px; }
 .screen canvas { display: block; width: 100%; height: auto; border-radius: 8px; background: #000; }
-.meta { margin: 8px 0 0; color: #9aa0a6; font-size: 13px; }
+.meta { margin: 8px 0 0; color: var(--text-secondary); font-size: 13px; }
 </style>

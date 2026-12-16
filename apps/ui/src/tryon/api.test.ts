@@ -34,6 +34,13 @@ describe('api client', () => {
     expect(storage.data.has('avtryon.login')).toBe(false);
   });
 
+  it('an error without our code shows a plain Chinese line, not the raw text', async () => {
+    const api = createApi('http://api.test/api', async () => json(404, { message: 'Route GET:/api/me/usage not found', error: 'Not Found', statusCode: 404 }), memory());
+    await expect(api.me()).rejects.toMatchObject({ status: 404, code: 'HTTP_ERROR', message: 'avtryon 服务版本不对，请重启服务后再试' });
+    const bad = createApi('http://api.test/api', async () => new Response('<html>bad gateway</html>', { status: 502 }), memory());
+    await expect(bad.me()).rejects.toMatchObject({ status: 502, message: '请求失败（502）' });
+  });
+
   it('server errors keep their code and message; no network is OFFLINE', async () => {
     const api = createApi('http://api.test/api', async () => json(402, { code: 'TIME_EXHAUSTED', message: '时长用完了' }), memory());
     await expect(api.ticket()).rejects.toMatchObject({ status: 402, code: 'TIME_EXHAUSTED', message: '时长用完了' });
