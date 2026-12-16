@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import AboutPanel from './AboutPanel.vue';
+import AccountPanel from './AccountPanel.vue';
 import ConsentForm from './consent/ConsentForm.vue';
 import PreviewPanel from './PreviewPanel.vue';
 import LibraryPanel from './tryon/LibraryPanel.vue';
@@ -10,7 +11,7 @@ import { inHost } from './host';
 
 const version = __UI_VERSION__;
 const where = inHost() ? '已在宿主窗口中运行' : '浏览器预览（没有宿主）';
-const tab = ref<'preview' | 'settings' | 'about'>('preview');
+const tab = ref<'preview' | 'account' | 'settings' | 'about'>('preview');
 const granted = computed(() => consent.state.value.kind === 'granted');
 </script>
 
@@ -20,6 +21,7 @@ const granted = computed(() => consent.state.value.kind === 'granted');
       <h1>avtryon</h1>
       <nav>
         <button :class="{ on: tab === 'preview' }" @click="tab = 'preview'">画面</button>
+        <button :class="{ on: tab === 'account' }" @click="tab = 'account'">会员中心</button>
         <button :class="{ on: tab === 'settings' }" @click="tab = 'settings'">设置</button>
         <button :class="{ on: tab === 'about' }" @click="tab = 'about'">关于</button>
       </nav>
@@ -31,6 +33,7 @@ const granted = computed(() => consent.state.value.kind === 'granted');
       <LibraryPanel />
       <PreviewPanel />
     </div>
+    <AccountPanel v-if="tab === 'account'" />
     <SettingsPanel v-if="tab === 'settings'" />
     <AboutPanel v-if="tab === 'about'" />
   </main>

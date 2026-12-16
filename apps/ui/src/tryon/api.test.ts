@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi } from './api';
+import { ApiError, createApi, formatDuration } from './api';
 
 function memory() {
   const data = new Map<string, string>();
@@ -39,5 +39,30 @@ describe('api client', () => {
     await expect(api.ticket()).rejects.toMatchObject({ status: 402, code: 'TIME_EXHAUSTED', message: '时长用完了' });
     const offline = createApi('http://api.test/api', async () => { throw new TypeError('Failed to fetch'); }, memory());
     await expect(offline.garments()).rejects.toMatchObject({ status: 0, code: 'OFFLINE' });
+  });
+
+  it('usage fetches /me/usage with the bearer token and signs out on 401', async () => {
+    const storage = memory();
+    storage.setItem('avtryon.login', 'tok');
+    const payload = { balanceMs: 3_900_000, sessions: [{ startedAt: 1_800_000_000_000, chargedMs: 60_000, state: 'closed' as const }] };
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => json(200, payload));
+    const api = createApi('http://api.test/api', fetchImpl, storage);
+    expect(await api.usage()).toEqual(payload);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('http://api.test/api/me/usage');
+    expect((fetchImpl.mock.calls[0]?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+
+    const expired = createApi('http://api.test/api', async () => json(401, { code: 'NOT_SIGNED_IN', message: '请先登录' }), storage);
+    await expect(expired.usage()).rejects.toMatchObject({ status: 401 });
+    expect(expired.signedIn.value).toBe(false);
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats zero, sub-minute, hours and minutes, and clamps negatives to zero', () => {
+    expect(formatDuration(0)).toBe('0 小时 0 分钟');
+    expect(formatDuration(59_000)).toBe('0 小时 0 分钟');
+    expect(formatDuration(65 * 60_000)).toBe('1 小时 5 分钟');
+    expect(formatDuration(-1)).toBe('0 小时 0 分钟');
+    expect(formatDuration(-90_000)).toBe('0 小时 0 分钟');
   });
 });
