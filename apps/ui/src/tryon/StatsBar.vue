@@ -15,7 +15,7 @@ const view = computed(() => formatStats(tryon.stats.value));
     <span class="sep" aria-hidden="true">·</span>
     <span>上屏 {{ view.renderFps }}</span>
     <span class="sep" aria-hidden="true">·</span>
-    <span>延迟 {{ view.delay }}</span>
+    <span title="Agora 传输链路的延迟，不含 AI 生成时间">网络延迟 {{ view.delay }}</span>
     <span class="sep" aria-hidden="true">·</span>
     <span>上行 {{ view.uplink }}</span>
     <span class="sep" aria-hidden="true">·</span>
