@@ -14,6 +14,7 @@ description: How to write code in avtryon: where directories go, naming, layerin
 | `apps/ui/` | The page in WebView2: camera, Xmax session, compositor (burns the AI label), frame readout | Vue 3 + Vite + TypeScript (strict) |
 | `apps/host/` | Desktop window, WebView2, frame receive, shared memory writer, virtual camera registration | .NET 10 WinForms, assembly `avtryon` |
 | `native/vcam/` | Media Foundation virtual camera media source DLL | C++20, CMake, MSVC |
+| `services/api/` | Account, ticket and Xmax proxy service, deployed on its own (plan decision 2); the only holder of the Xmax keys | Node 22 TypeScript (type stripping, erasable syntax only), fastify, `node --test` |
 | `scripts/verify/` | Verification helpers for `scripts/dev/verify.py` (doctor checks, window screenshot) | Python, PowerShell |
 
 - `scripts/` is tooling, never product code. `build.ps1` at the root builds everything.
@@ -21,6 +22,7 @@ description: How to write code in avtryon: where directories go, naming, layerin
 
 ## Layering and dependencies
 
+- Xmax keys stay in `services/api`. The client gets an `av1.` ticket that seals one temporary key (`src/ticket.ts`); the SDK sends it as its API key to the proxy (`src/proxy.ts`), which calls Xmax with the key inside. One ticket opens one session; temporary keys are capped at 900 s / 600 points in `src/config.ts`.
 - `apps/ui` talks to `apps/host` only through `HostMessage`, defined twice with the same shape: `apps/ui/src/host.ts` and `apps/host/HostMessage.cs`. Change both in the same commit.
 - Consent owns whether the camera may open: `apps/ui/src/consent/consent.ts` issues a `Grant` for the current agreement version and revokes it. Only `apps/ui/src/camera/camera.ts` calls `getUserMedia`, through `camera.open(grant)` (lint `camera_boundary`, hard zero). Any change to the texts in `consent/texts.ts` bumps `CONSENT_VERSION`.
 - `apps/host` talks to `native/vcam` only through the shared memory frame ring (PR2): `Frame { width, height, format: NV12, timestampUs, seq }`.

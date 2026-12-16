@@ -17,7 +17,7 @@ description: How to build, test, push, and release avtryon: local commands, whic
 Needs: Node 22 + pnpm, .NET 10 SDK, CMake 3.28+, VS 2022 Build Tools (C++ workload), WebView2 Runtime.
 
 ```powershell
-powershell -File build.ps1        # ui -> host -> vcam, output in out/ (about 25 s cold, 10 s warm)
+powershell -File build.ps1        # ui -> host -> vcam -> api tests, output in out/ (about 25 s cold, 10 s warm)
 powershell -File build.ps1 -Run   # build, then start out\host\avtryon.exe
 ```
 

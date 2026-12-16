@@ -56,6 +56,11 @@ Step 'vcam configure' { cmake -S (Join-Path $root 'native/vcam') -B $vcamOut -G 
 Step 'vcam build' { cmake --build $vcamOut --config Release -- /nologo /v:minimal }
 Step 'vcam test' { ctest --test-dir $vcamOut -C Release --output-on-failure | Out-Host }
 
+$api = Join-Path $root 'services/api'
+Step 'api install' { pnpm -C $api install --silent }
+Step 'api typecheck' { pnpm -C $api typecheck | Out-Null }
+Step 'api test' { pnpm -C $api test | Out-Host }
+
 if ($Run) {
     $hostArgs = @()
     if ($StatusFile) { $hostArgs += @('--status-file', $StatusFile) }
