@@ -32,6 +32,7 @@ Read first: `kh-start`, `avtryon-build`
 | `debug_output.py` | check-lint | Debug output | Local: while writing, Local: before push, Remote: CI |
 | `env_files.py` | check-lint | No real .env files in git | Local: while writing, Local: before push, Remote: CI |
 | `file_size.py` | check-lint | File length limit | Local: while writing, Local: before push, Remote: CI |
+| `ignored_sources.py` | check-lint | Source files are tracked by git | Local: while writing, Local: before push, Remote: CI |
 | `kit_sync.py` | check-lint | Rules and checks in sync | Local: while writing, Local: before push, Remote: CI |
 | `mechanical_tool.py` | check-lint | Mechanical changes name their tool | Local: while writing, Local: before push, Remote: CI |
 | `script_owner.py` | check-lint | Scripts belong to a skill | Local: while writing, Local: before push, Remote: CI |
