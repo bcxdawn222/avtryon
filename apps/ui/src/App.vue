@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import AboutPanel from './AboutPanel.vue';
 import ConsentForm from './consent/ConsentForm.vue';
 import PreviewPanel from './PreviewPanel.vue';
+import LibraryPanel from './tryon/LibraryPanel.vue';
 import SettingsPanel from './SettingsPanel.vue';
 import { consent } from './consent/consent';
 import { inHost } from './host';
@@ -26,7 +27,10 @@ const granted = computed(() => consent.state.value.kind === 'granted');
     <p class="where">v{{ version }} · {{ where }}</p>
     <ConsentForm v-if="tab === 'preview' && !granted" />
     <!-- v-show keeps the preview mounted while consent holds: the output loop and its canvas run whichever tab is open. -->
-    <PreviewPanel v-if="granted" v-show="tab === 'preview'" />
+    <div v-if="granted" v-show="tab === 'preview'" class="workspace">
+      <LibraryPanel />
+      <PreviewPanel />
+    </div>
     <SettingsPanel v-if="tab === 'settings'" />
     <AboutPanel v-if="tab === 'about'" />
   </main>
@@ -34,11 +38,13 @@ const granted = computed(() => consent.state.value.kind === 'granted');
 
 <style>
 body { margin: 0; background: #101114; color: #e6e6e6; font: 15px/1.6 system-ui, 'Microsoft YaHei', sans-serif; }
-main { padding: 24px 48px; }
+main { padding: 20px 32px; }
 header { display: flex; align-items: center; gap: 24px; }
 h1 { margin: 0; font-size: 26px; }
 nav { display: flex; gap: 8px; }
 nav button { padding: 4px 14px; border: 1px solid #3c4043; border-radius: 6px; background: #1d2026; color: #e6e6e6; font: inherit; cursor: pointer; }
 nav button.on { border-color: #8ab4f8; color: #8ab4f8; }
 .where { margin: 4px 0 16px; color: #8ab4f8; font-size: 13px; }
+/* After New Live: material library on the left, the picture other apps receive on the right. */
+.workspace { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
 </style>

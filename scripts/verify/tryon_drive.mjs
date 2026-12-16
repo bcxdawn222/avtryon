@@ -80,11 +80,11 @@ try {
   await page.getByRole('button', { name: '登录' }).click();
   const balance = page.getByText(/剩余 \d+ 分钟/);
   check('signed in with the invite code', await within(balance, 5000), await balance.textContent().catch(() => ''));
-  const garment = await page.locator('.garments button').first().textContent();
+  const garment = await page.locator('.looks .look-pick').first().textContent();
   check('garment list from services/api', Boolean(garment), garment ?? '');
 
   const started = Date.now();
-  await page.getByRole('button', { name: '开始换装' }).click();
+  await page.getByRole('button', { name: '开始实时生成' }).click();
   check('start: connecting card first', await drawnIs(page, '连接卡', 3000));
   const first = await drawnIs(page, '换装画面', 60000);
   const firstMs = Date.now() - started;
@@ -103,7 +103,7 @@ try {
   // Billing is by heartbeat, and only a close stops the upstream session before its own timeout.
   const closing = page.waitForResponse((r) => r.request().method() === 'DELETE' && /\/api\/rt\/session\/[^/]+$/.test(r.url()), { timeout: 8000 })
     .then((r) => r.status(), () => null);
-  await page.getByRole('button', { name: '停止换装' }).click();
+  await page.getByRole('button', { name: '结束实时生成' }).click();
   const stopped = Date.now();
   check('stop: output back to the camera within 1 s', await drawnIs(page, '摄像头', 1000), `${Date.now() - stopped} ms`);
   say(`   session ran about ${Math.round((stopped - started) / 1000)} s`);
