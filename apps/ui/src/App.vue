@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import AboutPanel from './AboutPanel.vue';
+import ConsentForm from './consent/ConsentForm.vue';
 import PreviewPanel from './PreviewPanel.vue';
+import SettingsPanel from './SettingsPanel.vue';
+import { consent } from './consent/consent';
 import { inHost } from './host';
 
 const version = __UI_VERSION__;
 const where = inHost() ? '已在宿主窗口中运行' : '浏览器预览（没有宿主）';
-const tab = ref<'preview' | 'about'>('preview');
+const tab = ref<'preview' | 'settings' | 'about'>('preview');
+const granted = computed(() => consent.state.value.kind === 'granted');
 </script>
 
 <template>
@@ -15,12 +19,15 @@ const tab = ref<'preview' | 'about'>('preview');
       <h1>avtryon</h1>
       <nav>
         <button :class="{ on: tab === 'preview' }" @click="tab = 'preview'">画面</button>
+        <button :class="{ on: tab === 'settings' }" @click="tab = 'settings'">设置</button>
         <button :class="{ on: tab === 'about' }" @click="tab = 'about'">关于</button>
       </nav>
     </header>
     <p class="where">v{{ version }} · {{ where }}</p>
-    <!-- v-show keeps the preview mounted: the output loop and its canvas run whichever tab is open. -->
-    <PreviewPanel v-show="tab === 'preview'" />
+    <ConsentForm v-if="tab === 'preview' && !granted" />
+    <!-- v-show keeps the preview mounted while consent holds: the output loop and its canvas run whichever tab is open. -->
+    <PreviewPanel v-if="granted" v-show="tab === 'preview'" />
+    <SettingsPanel v-if="tab === 'settings'" />
     <AboutPanel v-if="tab === 'about'" />
   </main>
 </template>

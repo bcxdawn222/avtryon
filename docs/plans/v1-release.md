@@ -107,9 +107,12 @@ PR7  安装、升级、卸载、小范围试发                    installer/   
 
 ## PR6a 首次同意与撤回（交互变化）
 
-- [ ] 依赖 PR1。改动 `apps/ui/src/consent/`
-- [ ] 看到的结果：首次启动有服务协议、隐私政策、人脸单独勾选；记录同意时间和协议版本，版本变了要重签；设置里可撤回，撤回立刻停流
-- [ ] 验收：不勾选时 `getUserMedia` 调用次数为 0，上传和签发也为 0
+- [x] 依赖 PR1。改动 `apps/ui/src/consent/`，另加 `apps/ui/src/camera/camera.ts`（唯一调 `getUserMedia` 的地方，lint `camera_boundary`）
+- [x] 看到的结果：首次启动有服务协议、隐私政策、人脸单独勾选；记录同意时间和协议版本，版本变了要重签；设置里可撤回，撤回立刻停流
+      （单元：`consent.test.ts`、`camera.test.ts`，撤回时轨道 ended，打开途中撤回也会停；实机：`node scripts/verify/consent_drive.mjs` 15 项全过）
+- [x] 验收：不勾选时 `getUserMedia` 调用次数为 0（实机每次加载计数为 0，单元测试里伪造凭证也是 0）
+- [ ] 上传和签发为 0：n/a，这两步还没有代码。PR5a 签发临时密钥、PR5b 开 Xmax 会话时也必须要求有效的 `Grant`，到时核对
+- [ ] 协议正文是草案（`consent/texts.ts`），法务定稿后升 `CONSENT_VERSION`
 
 ## PR5a 账号与临时密钥服务
 
