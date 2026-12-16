@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { camera, type CameraInfo } from './camera/camera';
 import { consent } from './consent/consent';
 import { compositor, drawn, readout, sharedWithHost } from './output';
+import StatsBar from './tryon/StatsBar.vue';
 import TryonPanel from './tryon/TryonPanel.vue';
 
 // Local preview of exactly what other apps receive: the output compositor's canvas, label included.
@@ -75,6 +76,7 @@ onMounted(async () => {
     </div>
     <div ref="host" class="screen"></div>
     <TryonPanel />
+    <StatsBar />
     <p class="meta">
       对方看到的画面 · 1280×720 · 30fps · 画面：{{ drawn ? DRAWN[drawn] : '…' }} ·
       {{ sharedWithHost ? `已送往虚拟摄像头，读出：${readout ?? '…'}` : '只在本页预览（没有宿主）' }}
