@@ -2,26 +2,29 @@ import { computed, ref, shallowRef, watch, type ComputedRef } from 'vue';
 import { camera as appCamera, type Camera } from '../camera/camera';
 import { cameraVideo as appCameraVideo } from '../camera/feed';
 import { consent as appConsent, type Consent, type Grant } from '../consent/consent';
-import { api as appApi, messageOf, type Api, type Garment } from './api';
+import { api as appApi, messageOf, type Api } from './api';
 import { createFreshness } from './freshness';
 import { openXmaxLink, type OpenLink, type XmaxLink } from './link';
+import { sameTicket, type Look } from './look';
 
 // The try-on session: the only owner of its state. Starting needs a valid consent grant and an open camera; revoking
 // consent, closing the camera or the session failing ends it. Before the first result frame the output shows the
-// connecting card; fresh says whether result frames still arrive (freshness.ts).
+// connecting card; fresh says whether result frames still arrive (freshness.ts). A look is a garment or a character
+// picture (look.ts).
 
 export type TryonStatus =
   | { readonly kind: 'off' }
-  | { readonly kind: 'starting'; readonly garment: Garment }
-  | { readonly kind: 'on'; readonly garment: Garment; readonly fresh: boolean }
+  | { readonly kind: 'starting'; readonly look: Look }
+  | { readonly kind: 'on'; readonly look: Look; readonly fresh: boolean }
   | { readonly kind: 'failed'; readonly message: string };
 
 export interface Tryon {
   readonly status: ComputedRef<TryonStatus>;
   /** Plays the result track; the output draws it while status is on and fresh. */
   readonly resultVideo: HTMLVideoElement;
-  start(grant: Grant, garment: Garment): Promise<void>;
-  change(garment: Garment): Promise<void>;
+  start(grant: Grant, look: Look): Promise<void>;
+  /** In the same session when the ticket allows it (sameTicket); otherwise a new session with the same grant. */
+  change(look: Look): Promise<void>;
   stop(): void;
 }
 
@@ -63,6 +66,7 @@ export function createTryon(deps: TryonDeps): Tryon {
   resultVideo.playsInline = true;
   let attempt = 0;
   let link: XmaxLink | null = null;
+  let grantInUse: Grant | null = null;
   let unwatch: Array<() => void> = [];
 
   function release(): void {
@@ -86,28 +90,29 @@ export function createTryon(deps: TryonDeps): Tryon {
     status.value = { kind: 'failed', message };
   }
 
-  function show(track: MediaStreamTrack, garment: Garment, mine: number): void {
+  function show(track: MediaStreamTrack, look: Look, mine: number): void {
     const gate = createFreshness();
     const update = (fresh: ReturnType<typeof gate.check>) => {
       if (mine !== attempt || fresh === 'waiting') return;
       const current = status.value;
-      const shown = current.kind === 'on' || current.kind === 'starting' ? current.garment : garment;
-      if (current.kind !== 'on' || current.fresh !== (fresh === 'fresh')) status.value = { kind: 'on', garment: shown, fresh: fresh === 'fresh' };
+      const shown = current.kind === 'on' || current.kind === 'starting' ? current.look : look;
+      if (current.kind !== 'on' || current.fresh !== (fresh === 'fresh')) status.value = { kind: 'on', look: shown, fresh: fresh === 'fresh' };
     };
     resultVideo.srcObject = new MediaStream([track]);
     resultVideo.play().catch((error: unknown) => console.warn('try-on picture did not start:', error));
     unwatch.push(watchFrames(resultVideo, () => update(gate.frame(now()))), every(CHECK_MS, () => update(gate.check(now()))));
   }
 
-  async function start(grant: Grant, garment: Garment): Promise<void> {
+  async function start(grant: Grant, look: Look): Promise<void> {
     if (!consent.isValid(grant)) throw new Error('try-on needs current consent');
     if (camera.status.value.kind !== 'on') throw new Error('try-on needs the camera on');
     release();
+    grantInUse = grant;
     const mine = attempt;
     const current = () => mine === attempt;
-    status.value = { kind: 'starting', garment };
+    status.value = { kind: 'starting', look };
     try {
-      const issued = await api.ticket();
+      const issued = await api.ticket(look.kind === 'character' ? look.characterId : undefined);
       if (!current()) return;
       const opened = await openLink({
         ticket: issued.ticket, model: issued.model, video: cameraVideo,
@@ -120,21 +125,25 @@ export function createTryon(deps: TryonDeps): Tryon {
         return;
       }
       link = opened;
-      const track = await opened.start(garment);
-      if (current()) show(track, garment, mine);
+      const track = await opened.start(look);
+      if (current()) show(track, look, mine);
     } catch (error) {
       if (current()) fail(messageOf(error));
     }
   }
 
-  async function change(garment: Garment): Promise<void> {
+  async function change(look: Look): Promise<void> {
     const current = status.value;
     if (current.kind !== 'on' || !link) return;
+    if (!sameTicket(current.look, look)) {
+      if (grantInUse) await start(grantInUse, look);
+      return;
+    }
     const mine = attempt;
     try {
-      await link.change(garment);
+      await link.change(look);
       const after = status.value;
-      if (mine === attempt && after.kind === 'on') status.value = { ...after, garment };
+      if (mine === attempt && after.kind === 'on') status.value = { ...after, look };
     } catch (error) {
       if (mine === attempt) fail(messageOf(error));
     }

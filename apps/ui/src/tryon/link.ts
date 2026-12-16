@@ -1,16 +1,15 @@
-import type { Garment } from './api';
 import { UPLOAD_FPS, UPLOAD_KBPS, uploadSize } from './format';
 import { createFrameSource } from './frame-source';
-import { promptFor } from './prompt';
+import { promptOf, type Look } from './look';
 
 // The only place that uses the Xmax Web SDK, loaded on first use. The SDK holds our av1 ticket as its API key and,
 // through build/xmax-proxy.ts, only calls services/api.
 
 export interface XmaxLink {
-  /** Starts generating with this garment; resolves with the result video track. */
-  start(garment: Garment): Promise<MediaStreamTrack>;
-  /** Switches garment in the same session. */
-  change(garment: Garment): Promise<void>;
+  /** Starts generating this look; resolves with the result video track. */
+  start(look: Look): Promise<MediaStreamTrack>;
+  /** Switches look in the same session (only between looks of the same ticket, see sameTicket). */
+  change(look: Look): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -61,10 +60,10 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost }) =
   }));
   const local = await manager.createExternalVideoStream({ source });
 
-  async function generate(garment: Garment): Promise<MediaStreamTrack | undefined> {
+  async function generate(look: Look): Promise<MediaStreamTrack | undefined> {
     const result = await manager.startGeneration({
       localStream: local,
-      context: new sdk.RealtimeContext({ prompt: promptFor(garment.name), referencePath: garment.url }),
+      context: new sdk.RealtimeContext({ prompt: promptOf(look), referencePath: look.url }),
       restart: false,
       faceRestoration: true,
     });
@@ -73,13 +72,13 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost }) =
   }
 
   return {
-    async start(garment) {
-      const track = await generate(garment);
+    async start(look) {
+      const track = await generate(look);
       if (!track) throw new Error('换装服务没有返回画面');
       return track;
     },
-    async change(garment) {
-      await generate(garment);
+    async change(look) {
+      await generate(look);
     },
     async close() {
       if (closed) return;

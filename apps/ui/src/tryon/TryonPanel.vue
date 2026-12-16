@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { camera } from '../camera/camera';
 import { consent } from '../consent/consent';
 import { api, messageOf, type Garment, type Me } from './api';
+import { garmentLook } from './look';
 import { showOriginalOnDrop, tryon } from './tryon';
 
 const code = ref('');
@@ -17,8 +18,8 @@ const minutesLeft = computed(() => (me.value ? Math.max(0, Math.floor(me.value.b
 
 const line = computed(() => {
   const s = status.value;
-  if (s.kind === 'starting') return `正在连接换装服务（${s.garment.name}），对方看到的是连接卡。`;
-  if (s.kind === 'on' && s.fresh) return `正在换装：${s.garment.name}`;
+  if (s.kind === 'starting') return `正在连接换装服务（${s.look.name}），对方看到的是连接卡。`;
+  if (s.kind === 'on' && s.fresh) return `正在换装：${s.look.name}`;
   if (s.kind === 'on') return `换装画面卡住了，对方暂时看到${showOriginalOnDrop.value ? '带标识的原画' : '暂停卡'}。`;
   if (s.kind === 'failed') return s.message;
   return cameraOn.value ? '没在换装，对方看到的是摄像头原画。' : '先打开摄像头，才能换装。';
@@ -58,13 +59,13 @@ async function start(): Promise<void> {
   const garment = garments.value.find((g) => g.id === chosen.value);
   if (!grant || !garment) return;
   problem.value = '';
-  await tryon.start(grant, garment);
+  await tryon.start(grant, garmentLook(garment));
   void refresh();
 }
 
 async function pick(garment: Garment): Promise<void> {
   chosen.value = garment.id;
-  await tryon.change(garment);
+  await tryon.change(garmentLook(garment));
 }
 
 function stop(): void {

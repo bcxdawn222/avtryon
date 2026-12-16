@@ -5,14 +5,17 @@ import { CONSENT_ITEMS, createConsent } from '../consent/consent';
 import { memoryStorage } from '../consent/memory-storage';
 import { ApiError } from './api';
 import type { LinkOptions, XmaxLink } from './link';
+import { characterLook, garmentLook, type Look } from './look';
 import { createTryon } from './tryon';
 
-const COAT = { id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' };
-const DRESS = { id: 'g2', name: '连衣裙', url: 'https://cdn.example/g2.jpg' };
+const COAT = garmentLook({ id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' });
+const DRESS = garmentLook({ id: 'g2', name: '连衣裙', url: 'https://cdn.example/g2.jpg' });
+const ME = characterLook({ id: 7, url: 'https://b.cos.ap-shanghai.myqcloud.com/u/7.png', createdAt: 0 }, '我的形象');
+const HERO = characterLook({ id: 8, url: 'https://b.cos.ap-shanghai.myqcloud.com/u/8.png', createdAt: 0 }, '原创角色');
 const cameraOn: CameraStatus = { kind: 'on', stream: document.createElement('canvas').captureStream(1), deviceId: 'c', label: 'Integrated Camera' };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setup(options: { ticket?: () => Promise<{ ticket: string; expiresAt: number; model: string }> } = {}) {
+function setup(options: { ticket?: (character?: number) => Promise<{ ticket: string; expiresAt: number; model: string }> } = {}) {
   const consent = createConsent(memoryStorage(), 'v1');
   const cameraStatus = shallowRef<CameraStatus>(cameraOn);
   const ticket = vi.fn(options.ticket ?? (async () => ({ ticket: 'av1.test', expiresAt: 0, model: 'x2.1' })));
@@ -22,8 +25,8 @@ function setup(options: { ticket?: () => Promise<{ ticket: string; expiresAt: nu
     const link = {
       closed: 0,
       garments: [] as string[],
-      async start(g: typeof COAT) { link.garments.push(g.id); return track; },
-      async change(g: typeof COAT) { link.garments.push(g.id); },
+      async start(l: Look) { link.garments.push(l.key); return track; },
+      async change(l: Look) { link.garments.push(l.key); },
       async close() { link.closed += 1; },
     };
     links.push({ options: o, link });
@@ -59,12 +62,12 @@ describe('try-on', () => {
   it('starting until the first result frame, then on and fresh; stalls after 1 s, back after 3 frames', async () => {
     const { tryon, links, grant, frameAt, checkAt } = setup();
     await tryon.start(grant(), COAT);
-    expect(tryon.status.value).toEqual({ kind: 'starting', garment: COAT });
+    expect(tryon.status.value).toEqual({ kind: 'starting', look: COAT });
     expect(links[0]!.options.ticket).toBe('av1.test');
-    expect(links[0]!.link.garments).toEqual(['g1']);
+    expect(links[0]!.link.garments).toEqual(['g:g1']);
     expect(tryon.resultVideo.srcObject).toBeInstanceOf(MediaStream);
     frameAt(10);
-    expect(tryon.status.value).toEqual({ kind: 'on', garment: COAT, fresh: true });
+    expect(tryon.status.value).toEqual({ kind: 'on', look: COAT, fresh: true });
     checkAt(1011);
     expect(tryon.status.value).toMatchObject({ kind: 'on', fresh: false });
     frameAt(1100);
@@ -79,9 +82,27 @@ describe('try-on', () => {
     await tryon.start(grant(), COAT);
     frameAt(10);
     await tryon.change(DRESS);
-    expect(links[0]!.link.garments).toEqual(['g1', 'g2']);
-    expect(tryon.status.value).toMatchObject({ kind: 'on', garment: DRESS });
+    expect(links[0]!.link.garments).toEqual(['g:g1', 'g:g2']);
+    expect(tryon.status.value).toMatchObject({ kind: 'on', look: DRESS });
     expect(openLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('a character picture gets its own ticket; going to it or between pictures starts a new session', async () => {
+    const { tryon, links, ticket, grant, frameAt } = setup();
+    await tryon.start(grant(), COAT);
+    frameAt(10);
+    expect(ticket).toHaveBeenLastCalledWith(undefined);
+    await tryon.change(ME);
+    expect(ticket).toHaveBeenLastCalledWith(7);
+    expect(links.length).toBe(2);
+    expect(links[0]!.link.closed).toBe(1);
+    expect(links[1]!.link.garments).toEqual(['c:7']);
+    expect(tryon.status.value).toEqual({ kind: 'starting', look: ME });
+    frameAt(20);
+    await tryon.change(HERO);
+    expect(ticket).toHaveBeenLastCalledWith(8);
+    expect(links.length).toBe(3);
+    expect(links[1]!.link.closed).toBe(1);
   });
 
   it('revoking consent or closing the camera ends the session and closes the link', async () => {
