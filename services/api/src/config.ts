@@ -3,6 +3,7 @@
 export type Config = {
   readonly host: string;
   readonly port: number;
+  readonly dbPath: string;
   readonly ticketSecret: string;
   readonly allowedOrigins: readonly string[];
   readonly garmentUrls: readonly string[];
@@ -39,6 +40,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   return {
     host: env.HOST || '127.0.0.1',
     port: int(env.PORT, 8310, 'PORT'),
+    dbPath: env.DB_PATH || 'data/avtryon.db',
     ticketSecret,
     allowedOrigins: list(env.ALLOWED_ORIGINS),
     garmentUrls: list(env.GARMENT_URLS),

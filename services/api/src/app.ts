@@ -1,0 +1,117 @@
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { accountFor, login } from './accounts.ts';
+import { sqliteBook } from './book.ts';
+import type { Config } from './config.ts';
+import type { Db } from './db.ts';
+import { createForwarder, type Endpoint } from './proxy.ts';
+import { newTicketId, sealTicket } from './ticket.ts';
+import { issueTemporaryKey, UpstreamError } from './xmax.ts';
+
+export type AppDeps = {
+  readonly config: Config;
+  readonly db: Db;
+  readonly fetchImpl: typeof fetch;
+  readonly now: () => number;
+  readonly logger?: boolean | { readonly level: string; readonly stream: { write(line: string): void } };
+};
+
+/** Fixed-window counter per key. */
+function limiter(limit: number, windowMs: number, now: () => number) {
+  const hits = new Map<string, { start: number; count: number }>();
+  return (key: string): boolean => {
+    const t = now();
+    const h = hits.get(key);
+    if (!h || t - h.start >= windowMs) {
+      hits.set(key, { start: t, count: 1 });
+      return true;
+    }
+    h.count += 1;
+    return h.count <= limit;
+  };
+}
+
+const fail = (reply: FastifyReply, status: number, code: string, message: string) => reply.code(status).send({ success: false, code, message });
+
+export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps) {
+  const app = Fastify({ logger, bodyLimit: 64 * 1024 });
+  const book = sqliteBook(db);
+  const forward = createForwarder({ config, book, fetchImpl, now });
+  const loginLimit = limiter(10, 60_000, now);
+  const ticketLimit = limiter(6, 60_000, now);
+
+  // The SDK sends DELETE and PUT with a JSON content type and no body.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = String(body);
+    if (!text.trim()) return done(null, undefined);
+    try {
+      done(null, JSON.parse(text));
+    } catch {
+      done(Object.assign(new Error('bad JSON'), { statusCode: 400 }), undefined);
+    }
+  });
+
+  // Only the listed pages may call. The bundled page is https://app.avtryon, the API may be on loopback, so Chromium
+  // asks for private network access in the preflight.
+  app.addHook('onRequest', async (req, reply) => {
+    const origin = req.headers.origin;
+    if (typeof origin === 'string' && config.allowedOrigins.includes(origin)) {
+      reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
+      if (req.method === 'OPTIONS') {
+        reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE')
+          .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Api-Key, X-Platform, X-SDK-Version')
+          .header('Access-Control-Max-Age', '600');
+        if (req.headers['access-control-request-private-network'] === 'true') reply.header('Access-Control-Allow-Private-Network', 'true');
+        return reply.code(204).send();
+      }
+    } else if (req.method === 'OPTIONS') {
+      return reply.code(403).send();
+    }
+  });
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+  });
+
+  app.get('/api/health', async () => ({ ok: true }));
+
+  app.post('/api/login', async (req, reply) => {
+    if (!loginLimit(req.ip)) return fail(reply, 429, 'TOO_MANY_REQUESTS', '试得太频繁，请一分钟后再试');
+    const token = login(db, (req.body as { code?: unknown } | undefined)?.code, now());
+    return token ? { token } : fail(reply, 401, 'BAD_CODE', '邀请码不对');
+  });
+
+  const signedIn = (req: FastifyRequest) => accountFor(db, req.headers.authorization, now());
+  const notSignedIn = (reply: FastifyReply) => fail(reply, 401, 'NOT_SIGNED_IN', '请先登录');
+
+  app.get('/api/me', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    return { name: account.name, balanceMs: account.balanceMs };
+  });
+
+  app.post('/api/ticket', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    if (account.balanceMs <= 0) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
+    if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
+    if (!ticketLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '取凭证太频繁，请稍后再试');
+    try {
+      const { key, expiresAt } = await issueTemporaryKey(config, fetchImpl, now());
+      const ticket = sealTicket(config.ticketSecret, { key, accountId: account.id, expiresAt, model: config.xmax.model, id: newTicketId() });
+      return { ticket, expiresAt, model: config.xmax.model };
+    } catch (error) {
+      if (error instanceof UpstreamError) return fail(reply, 502, 'ENGINE_UNAVAILABLE', '换装服务暂时不可用');
+      throw error;
+    }
+  });
+
+  const proxy = (endpoint: Endpoint) => async (req: FastifyRequest, reply: FastifyReply) => {
+    const res = await forward({ endpoint, token: req.headers['x-api-key'], sessionId: (req.params as { id?: string }).id, body: req.body });
+    return reply.code(res.status).send(res.body);
+  };
+  app.post('/api/rt/session', proxy('session'));
+  app.put('/api/rt/session/:id/heartbeat', proxy('heartbeat'));
+  app.delete('/api/rt/session/:id', proxy('close'));
+  app.post('/api/rt/client-event/relay', proxy('relay'));
+
+  return app;
+}
