@@ -6,6 +6,7 @@ import { api as appApi, messageOf, type Api } from './api';
 import { createFreshness } from './freshness';
 import { openXmaxLink, type OpenLink, type XmaxLink } from './link';
 import { sameTicket, type Look } from './look';
+import { createStatsCollector, EMPTY_STATS, sameStats, STATS_REFRESH_MS, type TryonStats } from './stats';
 
 // The try-on session: the only owner of its state. Starting needs a valid consent grant and an open camera; revoking
 // consent, closing the camera or the session failing ends it. Before the first result frame the output shows the
@@ -20,6 +21,7 @@ export type TryonStatus =
 
 export interface Tryon {
   readonly status: ComputedRef<TryonStatus>;
+  readonly stats: ComputedRef<TryonStats>;
   /** Plays the result track; the output draws it while status is on and fresh. */
   readonly resultVideo: HTMLVideoElement;
   start(grant: Grant, look: Look): Promise<void>;
@@ -61,16 +63,22 @@ function interval(ms: number, fn: () => void): () => void {
 export function createTryon(deps: TryonDeps): Tryon {
   const { api, consent, camera, cameraVideo, openLink, now = () => performance.now(), watchFrames = videoFrames, every = interval } = deps;
   const status = shallowRef<TryonStatus>({ kind: 'off' });
+  const stats = shallowRef<TryonStats>(EMPTY_STATS);
+  const collector = createStatsCollector();
   const resultVideo = document.createElement('video');
   resultVideo.muted = true;
   resultVideo.playsInline = true;
   let attempt = 0;
+  let lastStatsAt = -Infinity;
   let link: XmaxLink | null = null;
   let grantInUse: Grant | null = null;
   let unwatch: Array<() => void> = [];
 
   function release(): void {
     attempt += 1;
+    lastStatsAt = -Infinity;
+    collector.reset();
+    if (stats.value !== EMPTY_STATS) stats.value = EMPTY_STATS;
     for (const stop of unwatch) stop();
     unwatch = [];
     resultVideo.srcObject = null;
@@ -92,15 +100,34 @@ export function createTryon(deps: TryonDeps): Tryon {
 
   function show(track: MediaStreamTrack, look: Look, mine: number): void {
     const gate = createFreshness();
+    lastStatsAt = now();
     const update = (fresh: ReturnType<typeof gate.check>) => {
       if (mine !== attempt || fresh === 'waiting') return;
       const current = status.value;
       const shown = current.kind === 'on' || current.kind === 'starting' ? current.look : look;
       if (current.kind !== 'on' || current.fresh !== (fresh === 'fresh')) status.value = { kind: 'on', look: shown, fresh: fresh === 'fresh' };
     };
+    const flushStats = (t: number) => {
+      if (mine !== attempt || t - lastStatsAt < STATS_REFRESH_MS) return;
+      lastStatsAt = t;
+      const next = collector.snapshot(t);
+      if (!sameStats(stats.value, next)) stats.value = next;
+    };
     resultVideo.srcObject = new MediaStream([track]);
     resultVideo.play().catch((error: unknown) => console.warn('try-on picture did not start:', error));
-    unwatch.push(watchFrames(resultVideo, () => update(gate.frame(now()))), every(CHECK_MS, () => update(gate.check(now()))));
+    unwatch.push(
+      watchFrames(resultVideo, () => {
+        if (mine !== attempt) return;
+        const t = now();
+        collector.recordFrame(t);
+        update(gate.frame(t));
+      }),
+      every(CHECK_MS, () => {
+        const t = now();
+        update(gate.check(t));
+        flushStats(t);
+      }),
+    );
   }
 
   async function start(grant: Grant, look: Look): Promise<void> {
@@ -118,6 +145,9 @@ export function createTryon(deps: TryonDeps): Tryon {
         ticket: issued.ticket, model: issued.model, video: cameraVideo,
         onLost: (message) => {
           if (current()) fail(`换装中断了：${message}`);
+        },
+        onStats: (patch) => {
+          if (current()) collector.updateLink(patch);
         },
       });
       if (!current()) {
@@ -154,7 +184,7 @@ export function createTryon(deps: TryonDeps): Tryon {
     if (s.kind !== 'on') stop();
   }, { flush: 'sync' });
 
-  return { status: computed(() => status.value), resultVideo, start, change, stop };
+  return { status: computed(() => status.value), stats: computed(() => stats.value), resultVideo, start, change, stop };
 }
 
 const ORIGINAL_ON_DROP = 'avtryon.showOriginalOnDrop';
