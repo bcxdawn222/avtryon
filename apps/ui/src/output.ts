@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { NV12_BYTES, createCompositor, type Readout, type Source } from './compositor/compositor';
+import { NV12_BYTES, createCompositor, type FrameInfo, type Readout, type Source } from './compositor/compositor';
 import { postToHost } from './host';
 
 // The one compositor and the 30 fps output loop. The preview shows compositor.canvas; in the host, every frame goes
@@ -15,6 +15,8 @@ const PAUSED_SLOT = 3;
 export const compositor = createCompositor();
 export const readout = ref<Readout | null>(null);
 export const sharedWithHost = ref(false);
+/** What the last frame showed: the camera, a try-on result, or which card. */
+export const drawn = ref<FrameInfo['drawn'] | null>(null);
 
 let shared: Uint8Array | null = null;
 let sent = 0;
@@ -67,12 +69,13 @@ function tick(): void {
 
 function emit(): void {
   if (!shared) {
-    compositor.renderFrame();
+    drawn.value = compositor.renderFrame().drawn;
     return;
   }
   const slot = sent % FRAME_SLOTS;
   const info = compositor.readFrame(slotOf(shared, slot));
   readout.value = info.readout;
+  drawn.value = info.drawn;
   sent += 1;
   postToHost({ t: 'frame', seq: info.seq >>> 0, slot, at: performance.timeOrigin + performance.now() });
 }
