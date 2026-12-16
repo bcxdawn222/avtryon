@@ -34,6 +34,18 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost }) =
   }));
   // Agora is the only transport shipped (build/xmax-proxy.ts) and the only one x2.1 supports.
   const manager = client.createRealtimeManager(new sdk.RealtimeConfiguration({ model, provider: sdk.RtcProvider.agora, isAdaptiveQualityEnabled: true }));
+  // The SDK only enters Generating, and only then sends the heartbeats services/api bills by, after its own view has
+  // shown the result for 750 ms (requestVideoFrameCallback plus render warmup). So its view plays the result as well,
+  // tiny and almost transparent: under display:none or opacity 0 no frame is ever presented. Our output still takes
+  // the result track itself (sourceFor in camera/feed.ts).
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  Object.assign(host.style, { position: 'fixed', right: '0', bottom: '0', width: '2px', height: '2px', opacity: '0.01', overflow: 'hidden', pointerEvents: 'none' });
+  document.body.append(host);
+  const view = new sdk.XmaxRealtimeVideoView({ videoContentMode: sdk.VideoContentMode.fill, isInteractionEnabled: false, fadeInDurationMs: 0 });
+  // The SDK's root has no height of its own; its video is absolutely positioned inside.
+  Object.assign(view.element.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
+  view.attach(host);
   let closed = false;
   let remote: MediaStreamTrack | undefined;
   manager.setRemoteMediaTracksListener((tracks) => {
@@ -56,6 +68,7 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost }) =
       restart: false,
       faceRestoration: true,
     });
+    if (view.track !== result.videoTrack) view.track = result.videoTrack;
     return result.videoTrack?.mediaStreamTrack ?? remote;
   }
 
@@ -71,6 +84,12 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost }) =
     async close() {
       if (closed) return;
       closed = true;
+      try {
+        view.detach();
+      } catch {
+        // already gone with the page
+      }
+      host.remove();
       await source.stop().catch(() => undefined);
       await Promise.race([manager.close(), new Promise((resolve) => setTimeout(resolve, CLOSE_TIMEOUT_MS))]).catch(() => undefined);
     },

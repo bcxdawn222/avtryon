@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS session (
   account_id INTEGER NOT NULL REFERENCES account(id),
   state TEXT NOT NULL CHECK (state IN ('claimed', 'open', 'closed')),
   xmax_session_id TEXT UNIQUE,
+  xmax_model_id TEXT,
   claimed_at INTEGER NOT NULL,
   started_at INTEGER,
   last_beat_at INTEGER,
@@ -35,6 +36,9 @@ export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // Files from before xmax_model_id get the column; sessions open at that point have none, so their relays are refused.
+  const columns = db.prepare('PRAGMA table_info(session)').all() as { name: string }[];
+  if (!columns.some((c) => c.name === 'xmax_model_id')) db.exec('ALTER TABLE session ADD COLUMN xmax_model_id TEXT');
   return db;
 }
 

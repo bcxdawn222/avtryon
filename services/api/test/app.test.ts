@@ -30,7 +30,7 @@ function setup(balanceMs = 3_600_000) {
     calls.push({ method: init.method!, url, key: headers['X-Api-Key']! });
     const body = url.endsWith('/temporary-api-key')
       ? { data: { temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } }
-      : url.endsWith('/session') ? { success: true, data: { sessionUid: `sess-${++sessions}` } } : { success: true };
+      : url.endsWith('/session') ? { success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } } : { success: true };
     return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
   const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
@@ -107,6 +107,16 @@ test('one live session per account: paid sessions never overlap', async () => {
   assert.equal((await rt(app, second, 'POST', '/api/rt/session', { model: 'x2.1' })).statusCode, 409);
   await rt(app, first, 'DELETE', '/api/rt/session/sess-1');
   assert.equal((await rt(app, second, 'POST', '/api/rt/session', { model: 'x2.1' })).statusCode, 200);
+});
+
+test('relay passes on the model instance Xmax gave the session, not on the model name', async () => {
+  const { app, account } = setup();
+  const { ticket } = await ticketFor(app, await signIn(app, account.inviteCode));
+  await rt(app, ticket, 'POST', '/api/rt/session', { model: 'x2.1' });
+  const relay = (modelId: string) => rt(app, ticket, 'POST', '/api/rt/client-event/relay', { sessionId: 'sess-1', modelId, data: { event: 'ping' } });
+  assert.equal((await relay('model-1')).statusCode, 200);
+  assert.equal((await relay('x2.1')).statusCode, 400);
+  assert.equal((await relay('model-2')).statusCode, 403);
 });
 
 test('a killed window costs only up to its last heartbeat', async () => {
