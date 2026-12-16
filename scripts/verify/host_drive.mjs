@@ -33,10 +33,10 @@ async function until(what, timeoutMs, attempt) {
 }
 
 /** Start the host and return its page. close() asks the window to close, then forces it after 10 s. */
-export async function launchHost({ port = 9333 } = {}) {
+export async function launchHost({ port = 9333, browserArgs = [] } = {}) {
   if (hostRunning()) throw new Error('avtryon.exe is already running; close it first');
   const child = spawn(EXE, ['--status-file', path.join(root, '.kh', 'tmp', 'host-status.json')], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${HOST_ARGS} --remote-debugging-port=${port}` },
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [HOST_ARGS, `--remote-debugging-port=${port}`, ...browserArgs].join(' ') },
     stdio: 'ignore',
   });
   const exited = new Promise((resolve) => child.once('exit', resolve));
