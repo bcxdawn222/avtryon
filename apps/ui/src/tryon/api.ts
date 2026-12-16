@@ -26,6 +26,14 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
 }
 
+/** One session's charged time, to the second, so a short session never reads as nothing: 38 秒, 3 分 12 秒, 1 小时 5 分. */
+export function formatSpan(ms: number): string {
+  const s = Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : 0;
+  if (s < 60) return `${s} 秒`;
+  if (s < 3600) return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+  return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
+}
+
 /** A message for the user from anything thrown. */
 export function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.message;

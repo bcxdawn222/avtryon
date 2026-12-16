@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { api, formatDuration, messageOf, type Usage, type UsageSession } from './tryon/api';
+import { api, formatDuration, formatSpan, messageOf, type Usage, type UsageSession } from './tryon/api';
 import { me, signOut } from './tryon/library';
 
 const usage = ref<Usage | null>(null);
@@ -83,7 +83,7 @@ onMounted(load);
           <tbody>
             <tr v-for="(s, index) in sessions" :key="`${s.startedAt}-${index}`">
               <td>{{ formatTime(s.startedAt) }}</td>
-              <td>{{ formatDuration(s.chargedMs) }}</td>
+              <td>{{ formatSpan(s.chargedMs) }}</td>
               <td>
                 <span class="status" :class="s.state">{{ stateLabel(s.state) }}</span>
               </td>

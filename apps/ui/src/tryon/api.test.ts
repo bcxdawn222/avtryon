@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi, formatDuration } from './api';
+import { ApiError, createApi, formatDuration, formatSpan } from './api';
 
 function memory() {
   const data = new Map<string, string>();
@@ -71,5 +71,15 @@ describe('formatDuration', () => {
     expect(formatDuration(65 * 60_000)).toBe('1 小时 5 分钟');
     expect(formatDuration(-1)).toBe('0 小时 0 分钟');
     expect(formatDuration(-90_000)).toBe('0 小时 0 分钟');
+  });
+});
+
+describe('formatSpan', () => {
+  it('keeps seconds, so a short paid session never reads as zero', () => {
+    expect(formatSpan(0)).toBe('0 秒');
+    expect(formatSpan(38_593)).toBe('39 秒');
+    expect(formatSpan(192_000)).toBe('3 分 12 秒');
+    expect(formatSpan(65 * 60_000)).toBe('1 小时 5 分');
+    expect(formatSpan(-5)).toBe('0 秒');
   });
 });
