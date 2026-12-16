@@ -19,8 +19,50 @@ const when = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: fa
 </template>
 
 <style>
-.settings { max-width: 720px; }
-.settings h2 { margin: 0 0 8px; font-size: 20px; }
-.settings .revoke { padding: 6px 18px; border: 1px solid #f28b82; border-radius: 6px; background: none; color: #f28b82; font: inherit; cursor: pointer; }
-.settings .note { margin: 8px 0 0; color: #9aa0a6; font-size: 13px; }
+.settings {
+  max-width: 720px;
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.settings h2 {
+  margin: 0 0 var(--space-3);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings p {
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.settings .revoke {
+  padding: 8px 18px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.settings .revoke:hover {
+  border-color: transparent;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.settings .note {
+  margin: var(--space-3) 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
 </style>
