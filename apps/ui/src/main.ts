@@ -1,5 +1,6 @@
 import { createApp } from 'vue';
 import App from './App.vue';
+import './theme.css';
 import { camera } from './camera/camera';
 import { startFeed } from './camera/feed';
 import { postToHost } from './host';

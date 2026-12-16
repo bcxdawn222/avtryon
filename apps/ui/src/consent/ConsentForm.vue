@@ -40,18 +40,136 @@ function toggle(item: ConsentItem): void {
 </template>
 
 <style>
-.consent { max-width: 720px; }
-.consent h2 { margin: 0 0 4px; font-size: 20px; }
-.consent .why { margin: 0 0 16px; color: #9aa0a6; }
-.consent ul { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
-.consent li { padding: 10px 14px; border: 1px solid #3c4043; border-radius: 8px; background: #16181d; }
-.consent .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.consent label { cursor: pointer; }
-.consent .link { border: 0; background: none; color: #8ab4f8; font: inherit; cursor: pointer; }
-.consent .doc { margin-top: 8px; padding-top: 8px; border-top: 1px solid #2a2d33; color: #c4c7c5; font-size: 14px; }
-.consent .doc h3 { margin: 0 0 6px; font-size: 15px; }
-.consent .doc p { margin: 0 0 6px; }
-.consent .accept { padding: 8px 22px; border: 0; border-radius: 6px; background: #8ab4f8; color: #101114; font: inherit; cursor: pointer; }
-.consent .accept:disabled { background: #3c4043; color: #9aa0a6; cursor: not-allowed; }
-.consent .note { margin: 8px 0 0; color: #9aa0a6; font-size: 13px; }
+.consent {
+  max-width: 720px;
+  padding: var(--space-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.consent h2 {
+  margin: 0 0 var(--space-1);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.consent .why {
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.consent ul {
+  list-style: none;
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.consent li {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  transition: border-color var(--transition-fast);
+}
+
+.consent li:hover {
+  border-color: var(--border-default);
+}
+
+.consent .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.consent label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.consent .link {
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--accent);
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast);
+}
+
+.consent .link:hover {
+  background: var(--accent-soft);
+}
+
+.consent .doc {
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.consent .doc h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.consent .doc p {
+  margin: 0 0 var(--space-2);
+}
+
+.consent .doc p:last-child {
+  margin-bottom: 0;
+}
+
+.consent .accept {
+  padding: 10px 24px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-md);
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--primary-shadow);
+  transition: background var(--transition-fast), transform var(--transition-fast), opacity var(--transition-fast);
+}
+
+.consent .accept:hover:not(:disabled) {
+  background: var(--primary-hover);
+  transform: translateY(-1px);
+}
+
+.consent .accept:disabled {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.consent .note {
+  margin: var(--space-3) 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
 </style>

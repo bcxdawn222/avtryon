@@ -1,0 +1,137 @@
+/* Unified dark studio theme tokens and base styles for avtryon UI. */
+
+:root {
+  /* Surfaces */
+  --bg-app: #0c0e12;
+  --bg-panel: #14171f;
+  --bg-surface: #1c202a;
+  --bg-surface-hover: #252b38;
+  --bg-surface-active: #2e3545;
+  --bg-elevated: #181c26;
+  --bg-backdrop: rgba(5, 7, 10, 0.74);
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  /* Text (WCAG AA contrast against --bg-panel and --bg-surface) */
+  --text-primary: #f1f3f7;
+  --text-secondary: #a8b0bf;
+  --text-muted: #868f9e;
+
+  /* Accent & primary action */
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --accent-border: rgba(96, 165, 250, 0.45);
+  --primary-bg: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-active: #1e40af;
+  --primary-text: #ffffff;
+  --primary-shadow: 0 4px 14px rgba(37, 99, 235, 0.34);
+
+  /* Status & danger */
+  --success: #34d399;
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --danger-border: rgba(248, 113, 113, 0.44);
+  --danger-bg: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-active: #991b1b;
+  --danger-text: #ffffff;
+  --danger-shadow: 0 4px 14px rgba(220, 38, 38, 0.32);
+
+  /* Callout / warning */
+  --warning: #fbbf24;
+  --warning-bg: rgba(245, 158, 11, 0.12);
+  --warning-border: rgba(245, 158, 11, 0.45);
+
+  /* Focus */
+  --focus-ring: #60a5fa;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Typography & elevation */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --shadow-panel: 0 4px 20px rgba(0, 0, 0, 0.28);
+  --shadow-dialog: 0 20px 48px rgba(0, 0, 0, 0.62);
+  --transition-fast: 140ms ease;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+}
+
+input[type='checkbox'] {
+  accent-color: var(--primary-bg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ui-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* Subtle dark scrollbars for WebView2 / Chromium */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-pill);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
