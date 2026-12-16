@@ -5,7 +5,8 @@ import type { Runtime, ThirdPartyComponent, ThirdPartyList } from '../src/third-
 
 // Writes dist/third-party.json for the open-source license page, so the page names exactly what ships:
 // - npm packages that end up in the UI bundle, with their license text. Build-only tools never appear, and a bundled
-//   package without a license file fails the build.
+//   package without a license file fails the build unless third_party/npm-notices.json covers that exact version
+//   with a notice of what the package states; a covered package that no longer ships fails it too.
 // - host and camera components from third_party/native.json (lint third_party_manifest keeps it equal to the csproj,
 //   CMake and vendored sources), with the license files it names.
 
@@ -18,6 +19,8 @@ type NativeManifest = {
 const PACKAGE = /^(.*[/]node_modules[/]((?:@[^/]+[/])?[^/]+))[/]/;
 const LICENSE_FILE = /^(licen[cs]e|copying)(\.|-|$)/i;
 
+type NpmNotices = Record<string, { version: string; file: string }>;
+
 export function thirdParty(repoRoot: string): Plugin {
   return {
     name: 'avtryon-third-party',
@@ -25,6 +28,7 @@ export function thirdParty(repoRoot: string): Plugin {
     generateBundle(_options, bundle) {
       // Only modules with code in an output chunk ship; the module graph also holds tree-shaken ones. Ids of
       // generated wrappers carry a \0 prefix and a ?query (commonjs proxies) around the real file path.
+      const notices = JSON.parse(readFileSync(join(repoRoot, 'third_party', 'npm-notices.json'), 'utf8')) as NpmNotices;
       const dirs = new Map<string, string>();
       for (const file of Object.values(bundle)) {
         if (file.type !== 'chunk') continue;
@@ -41,8 +45,13 @@ export function thirdParty(repoRoot: string): Plugin {
           const license = pkg.license || 'UNKNOWN';
           const file = readdirSync(dir).find((f) => LICENSE_FILE.test(f));
           if (file) return { name, version: pkg.version, license, layer: 'ui' as const, text: readFileSync(join(dir, file), 'utf8') };
-          this.error(`${name} is in the UI bundle but has no license file in ${dir}`);
+          const notice = notices[name];
+          if (!notice) this.error(`${name} is in the UI bundle but has no license file in ${dir}; add a notice to third_party/npm-notices.json or do not ship it`);
+          if (notice.version !== pkg.version) this.error(`${name} ships ${pkg.version}, third_party/npm-notices.json covers ${notice.version}: check its license again`);
+          return { name, version: pkg.version, license, layer: 'ui' as const, text: readFileSync(join(repoRoot, notice.file), 'utf8').replace(/^\uFEFF/, '') };
         });
+      const stale = Object.keys(notices).filter((name) => !dirs.has(name));
+      if (stale.length > 0) this.error(`third_party/npm-notices.json covers ${stale.join(', ')}, which no longer ships: remove it`);
       const manifest = JSON.parse(readFileSync(join(repoRoot, 'third_party', 'native.json'), 'utf8')) as NativeManifest;
       const native: ThirdPartyComponent[] = manifest.components.map((c) => ({
         name: c.name,

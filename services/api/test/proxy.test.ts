@@ -6,7 +6,7 @@ import { newTicketId, sealTicket, type Ticket } from '../src/ticket.ts';
 
 const SECRET = 's'.repeat(32);
 const GARMENT = 'https://cdn.example/g1.jpg';
-const config = loadConfig({ TICKET_SECRET: SECRET, XMAX_API_BASE: 'https://up.example/v1', GARMENT_URLS: GARMENT });
+const config = loadConfig({ TICKET_SECRET: SECRET, XMAX_API_BASE: 'https://up.example/v1', GARMENTS: `外套|${GARMENT}` });
 const NOW = 1_000_000;
 
 function memoryBook(exhaustAfter = Infinity) {

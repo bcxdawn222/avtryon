@@ -12,7 +12,7 @@ const TEST_TICKET_KEY = 's'.repeat(32);
 const UPSTREAM = 'https://up.example/v1';
 const config = loadConfig({
   TICKET_SECRET: TEST_TICKET_KEY, XMAX_API_KEY: PERMANENT, XMAX_API_BASE: 'https://up.example/v1',
-  ALLOWED_ORIGINS: 'https://app.avtryon', GARMENT_URLS: 'https://cdn.example/g1.jpg',
+  ALLOWED_ORIGINS: 'https://app.avtryon', GARMENTS: '外套|https://cdn.example/g1.jpg',
 });
 
 // Fastify warns (level 40) on mistakes a client never sees, such as sending a reply twice; any warning fails the test.
@@ -140,4 +140,18 @@ test('tickets are rate limited per account', async () => {
   const codes = [];
   for (let i = 0; i < 7; i += 1) codes.push((await ticketFor(app, auth)).res.statusCode);
   assert.deepEqual(codes, [200, 200, 200, 200, 200, 200, 429]);
+});
+
+test('garments only for a signed-in account', async () => {
+  const { app, account } = setup();
+  assert.equal((await app.inject({ method: 'GET', url: '/api/garments' })).statusCode, 401);
+  const res = await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: await signIn(app, account.inviteCode) } });
+  assert.deepEqual(res.json(), [{ id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' }]);
+});
+
+test('GARMENTS must be name|https-url', () => {
+  const base = { TICKET_SECRET: TEST_TICKET_KEY };
+  assert.throws(() => loadConfig({ ...base, GARMENTS: 'https://cdn.example/a.jpg' }), /GARMENTS item 1/);
+  assert.throws(() => loadConfig({ ...base, GARMENTS: '外套|http://cdn.example/a.jpg' }), /GARMENTS item 1/);
+  assert.equal(loadConfig({ ...base, GARMENTS: '甲|https://a.example/1.jpg,乙|https://a.example/2.jpg' }).garments[1]?.id, 'g2');
 });

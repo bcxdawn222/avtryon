@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { camera, type CameraInfo } from './camera/camera';
 import { consent } from './consent/consent';
 import { compositor, drawn, readout, sharedWithHost } from './output';
+import TryonPanel from './tryon/TryonPanel.vue';
 
 // Local preview of exactly what other apps receive: the output compositor's canvas, label included.
 const REMEMBERED = 'avtryon.camera';
@@ -72,6 +73,7 @@ onMounted(async () => {
       <button v-else :disabled="status.kind === 'opening'" @click="camera.close()">关闭摄像头</button>
       <span class="status" role="status">{{ line }}</span>
     </div>
+    <TryonPanel />
     <div ref="host" class="screen"></div>
     <p class="meta">
       对方看到的画面 · 1280×720 · 30fps · 画面：{{ drawn ? DRAWN[drawn] : '…' }} ·

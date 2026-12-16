@@ -88,6 +88,11 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
     return { name: account.name, balanceMs: account.balanceMs };
   });
 
+  app.get('/api/garments', async (req, reply) => {
+    if (!signedIn(req)) return notSignedIn(reply);
+    return config.garments;
+  });
+
   app.post('/api/ticket', async (req, reply) => {
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);

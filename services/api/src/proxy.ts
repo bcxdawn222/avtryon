@@ -60,7 +60,7 @@ function plan(req: ProxyRequest, ticket: Ticket, config: Config): Call | ProxyRe
       const { sessionId, modelId, data } = body as Record<string, unknown>;
       if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId) || modelId !== ticket.model || !isObject(data)) return BAD_REQUEST;
       const params = data.params;
-      if (isObject(params) && 'ref_image_path' in params && !config.garmentUrls.includes(params.ref_image_path as string)) {
+      if (isObject(params) && 'ref_image_path' in params && !config.garments.some((g) => g.url === params.ref_image_path)) {
         return fail(400, 'INVALID_REF', '这件衣服不能试穿');
       }
       return { method: 'POST', path: '/client-event/relay', body, sessionId };

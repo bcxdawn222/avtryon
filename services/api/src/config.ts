@@ -1,12 +1,15 @@
 // Service settings from the environment. Limits from the plan are checked here, so a wrong .env stops the start.
 
+export type Garment = { readonly id: string; readonly name: string; readonly url: string };
+
 export type Config = {
   readonly host: string;
   readonly port: number;
   readonly dbPath: string;
   readonly ticketSecret: string;
   readonly allowedOrigins: readonly string[];
-  readonly garmentUrls: readonly string[];
+  /** Garments a session may try on; relay refuses any other reference image. */
+  readonly garments: readonly Garment[];
   readonly xmax: {
     readonly apiKey: string;
     readonly apiBase: string;
@@ -22,6 +25,17 @@ export type Config = {
 export const KEY_LIMITS = { seconds: 900, points: 600 } as const;
 
 const list = (value: string | undefined) => (value ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+
+// GARMENTS=name|https-url,name|https-url (images already uploaded to Xmax storage).
+function parseGarments(value: string | undefined): Garment[] {
+  return list(value).map((item, i) => {
+    const bar = item.lastIndexOf('|');
+    const name = item.slice(0, bar).trim();
+    const url = item.slice(bar + 1).trim();
+    if (bar < 1 || !name || !/^https:\/\/[^\s|]+$/.test(url)) throw new Error(`GARMENTS item ${i + 1} must be name|https-url`);
+    return { id: `g${i + 1}`, name, url };
+  });
+}
 
 function int(value: string | undefined, fallback: number, name: string): number {
   if (value === undefined || value.trim() === '') return fallback;
@@ -43,7 +57,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dbPath: env.DB_PATH || 'data/avtryon.db',
     ticketSecret,
     allowedOrigins: list(env.ALLOWED_ORIGINS),
-    garmentUrls: list(env.GARMENT_URLS),
+    garments: parseGarments(env.GARMENTS),
     xmax: {
       apiKey: env.XMAX_API_KEY ?? '',
       apiBase: (env.XMAX_API_BASE ?? '').replace(/\/+$/, ''),
