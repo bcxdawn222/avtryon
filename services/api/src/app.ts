@@ -9,6 +9,7 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { createForwarder, type Endpoint } from './proxy.ts';
 import { newTicketId, sealTicket, type Scope } from './ticket.ts';
+import { listUsageSessions } from './usage.ts';
 import { IMAGE_TYPES, issueTemporaryKey, uploadImage, UpstreamError } from './xmax.ts';
 
 export type AppDeps = {
@@ -94,6 +95,12 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
     return { name: account.name, balanceMs: account.balanceMs };
+  });
+
+  app.get('/api/me/usage', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    return { balanceMs: account.balanceMs, sessions: listUsageSessions(db, account.id) };
   });
 
   app.get('/api/garments', async (req, reply) => {

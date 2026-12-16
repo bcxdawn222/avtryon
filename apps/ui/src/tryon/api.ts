@@ -4,6 +4,8 @@ import { computed, ref } from 'vue';
 // token is kept in localStorage; a 401 on any call signs out.
 
 export type Me = { readonly name: string; readonly balanceMs: number };
+export type UsageSession = { readonly startedAt: number; readonly chargedMs: number; readonly state: 'open' | 'closed' };
+export type Usage = { readonly balanceMs: number; readonly sessions: readonly UsageSession[] };
 export type Garment = { readonly id: string; readonly name: string; readonly url: string };
 export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string; readonly scope?: 'tryon' | 'character' };
 export type Character = { readonly id: number; readonly url: string; readonly createdAt: number };
@@ -17,6 +19,12 @@ export class ApiError extends Error {
 }
 
 const KEY = 'avtryon.login';
+
+/** Formats a millisecond duration as "x 小时 y 分钟", clamping negative values to 0. */
+export function formatDuration(ms: number): string {
+  const minutes = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 60_000) : 0;
+  return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+}
 
 /** A message for the user from anything thrown. */
 export function messageOf(error: unknown): string {
@@ -64,6 +72,7 @@ export function createApi(
       storage.setItem(KEY, issued);
     },
     me: () => call<Me>('GET', '/me'),
+    usage: () => call<Usage>('GET', '/me/usage'),
     garments: () => call<Garment[]>('GET', '/garments'),
     statement: () => call<Statement>('GET', '/characters/statement'),
     characters: () => call<Character[]>('GET', '/characters'),
