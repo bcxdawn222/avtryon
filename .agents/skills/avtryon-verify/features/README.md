@@ -40,4 +40,5 @@ this order: `Sub-features`, `How to get to it (user's view)`, `Driving it` (star
 
 ## Features
 
-- [TODO] the 3-5 features users use most, one linked file each (kh-verify Build writes them)
+- [First-run consent and revoke](./consent.md) covers the consent page, accept, revoke in 设置, restart and agreement version change.
+- [TODO] the other features users use most, one linked file each (kh-verify Build writes them)
