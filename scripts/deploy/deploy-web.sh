@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Build and upload the static pages to the server: the web version of apps/ui at https://<host>/avtryon/app/ and,
-# with --admin, apps/admin at https://<host>/avtryon/admin/. Both use the deployed api on the same origin, so the
-# web version shares accounts, time and garments with the desktop app. nginx locations come from deploy-api.sh.
-#   scripts/deploy/deploy-web.sh [--admin] [ssh target, default root@47.116.6.0]
-# Builds from the working tree. Each upload goes to a new folder and replaces the old one only when complete; the
-# previous one stays as *.previous. ASCII only.
+# Build and upload the admin pages (apps/admin) to the server at https://<host>/avtryon/admin/. They use the deployed
+# api on the same origin. nginx locations come from deploy-api.sh. The front end ships only as the desktop app, so
+# there is no web version of apps/ui (owner, item 240, 2026-12-17).
+#   scripts/deploy/deploy-web.sh [ssh target, default root@47.116.6.0]
+# --admin is still accepted and ignored, so older notes keep working.
+# Builds from the working tree. The upload goes to a new folder and replaces the old one only when complete; the
+# previous one stays as admin.previous. ASCII only.
 set -euo pipefail
 
-ADMIN=0
-if [ "${1:-}" = "--admin" ]; then ADMIN=1; shift; fi
+if [ "${1:-}" = "--admin" ]; then shift; fi
 TARGET="${1:-root@47.116.6.0}"
 HOST_ONLY="${TARGET#*@}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -25,20 +25,11 @@ upload() { # local dist folder, remote folder name under /opt/avtryon
     mv /opt/avtryon/$name.next /opt/avtryon/$name; chmod -R a+rX /opt/avtryon/$name"
 }
 
-say "== build web version against https://$HOST_ONLY/avtryon/api"
-(cd "$ROOT/apps/ui" && AVTRYON_API_BASE="https://$HOST_ONLY/avtryon/api" pnpm build >/dev/null)
-upload "$ROOT/apps/ui/dist" web
+say "== build admin"
+(cd "$ROOT/apps/admin" && pnpm build >/dev/null)
+upload "$ROOT/apps/admin/dist" admin
 
-if [ "$ADMIN" = 1 ]; then
-  say "== build admin"
-  (cd "$ROOT/apps/admin" && pnpm build >/dev/null)
-  upload "$ROOT/apps/admin/dist" admin
-fi
-
-say "== check"
-for path in /avtryon/app/ /avtryon/api/health; do
+say "== check (admin 200, app 404)"
+for path in /avtryon/admin/ /avtryon/api/health /avtryon/app/; do
   printf '%-22s %s\n' "$path" "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "https://$HOST_ONLY$path")"
 done
-if [ "$ADMIN" = 1 ]; then
-  printf '%-22s %s\n' /avtryon/admin/ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "https://$HOST_ONLY/avtryon/admin/")"
-fi

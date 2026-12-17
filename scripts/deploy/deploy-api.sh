@@ -84,7 +84,7 @@ UNIT
 systemctl daemon-reload; systemctl enable avtryon >/dev/null 2>&1; systemctl restart avtryon"
 
 say "== nginx"
-"${SSH[@]}" "set -e; mkdir -p /opt/avtryon/web /opt/avtryon/admin; cat > /etc/nginx/avtryon-locations.conf <<'CONF'
+"${SSH[@]}" "set -e; mkdir -p /opt/avtryon/admin; cat > /etc/nginx/avtryon-locations.conf <<'CONF'
 # avtryon (scripts/deploy/deploy-api.sh). Included from the 443 server block.
 location ^~ /avtryon/api/ {
     proxy_pass http://127.0.0.1:8310/api/;
@@ -95,24 +95,9 @@ location ^~ /avtryon/api/ {
     proxy_read_timeout 30s;
     client_max_body_size 6m;
 }
-# Web version of apps/ui (scripts/deploy/deploy-web.sh). Same origin as the api, so no CORS. No CSP: the Xmax SDK
-# reaches Agora and COS hosts that change.
-location = /avtryon/app { return 302 /avtryon/app/; }
-location ^~ /avtryon/app/assets/ {
-    alias /opt/avtryon/web/assets/;
-    expires 30d;
-    add_header Cache-Control public always;
-    add_header X-Content-Type-Options nosniff always;
-}
-location ^~ /avtryon/app/ {
-    alias /opt/avtryon/web/;
-    index index.html;
-    add_header Cache-Control no-cache always;
-    add_header X-Frame-Options DENY always;
-    add_header X-Content-Type-Options nosniff always;
-    add_header Referrer-Policy no-referrer always;
-    add_header Permissions-Policy 'camera=(self), microphone=(self)' always;
-}
+# The front end ships only as the desktop app (apps/ui bundled in avtryon.exe); there is no web version (owner,
+# item 240, 2026-12-17). Old /avtryon/app/ links get 404.
+location ^~ /avtryon/app { return 404; }
 # Admin (apps/admin, docs/plans/admin.md). Strict CSP: only this origin, images also from COS.
 location = /avtryon/admin { return 302 /avtryon/admin/; }
 location ^~ /avtryon/admin/ {
