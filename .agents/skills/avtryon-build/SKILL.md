@@ -64,3 +64,4 @@ python scripts/check-lint.py --ci
 - `powershell -File scripts/release/package.ps1 -Tag <tag>`: packaging out/host and out/vcam/Release into the self-contained release zip after build.ps1.
 - `scripts/release/register-camera.cmd (packaged into zip root)`: shipped in the release zip so users can register avtryon Camera with one UAC prompt.
 - `scripts/release/unregister-camera.cmd (packaged into zip root)`: shipped in the release zip so users can remove avtryon Camera via vcamctl remove.
+- `scripts/release/vcam-install-release.ps1 -Dll <dll> -Log <log> (elevated; shipped as vcam-install.ps1 in the zip)`: registering avtryon Camera from the release zip: the DLL folder is writable by administrators only.

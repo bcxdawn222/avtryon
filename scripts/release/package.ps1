@@ -13,7 +13,8 @@ $hostDir = Join-Path $root 'out\host'
 $vcamDir = Join-Path $root 'out\vcam\Release'
 $vcamDll = Join-Path $vcamDir 'avtryon_vcam.dll'
 $vcamCtl = Join-Path $vcamDir 'vcamctl.exe'
-$vcamInstall = Join-Path $root 'scripts\verify\vcam-install.ps1'
+# The release install script: only administrators may write the DLL folder (the dev one opens it to the developer).
+$vcamInstall = Join-Path $root 'scripts\release\vcam-install-release.ps1'
 $registerCmd = Join-Path $root 'scripts\release\register-camera.cmd'
 $unregisterCmd = Join-Path $root 'scripts\release\unregister-camera.cmd'
 

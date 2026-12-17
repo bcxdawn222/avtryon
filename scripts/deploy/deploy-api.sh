@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy services/api to the server behind its nginx HTTPS (owner 2026-12-17: 47.116.6.0, its IP certificate).
 #   scripts/deploy/deploy-api.sh [git ref, default HEAD] [ssh target, default root@47.116.6.0]
-# Code goes to /opt/avtryon, the database to /var/lib/avtryon, settings to /etc/avtryon/avtryon.env (mode 600, written
+# Code goes to /opt/avtryon, the database to /var/lib/avtryon, settings to /etc/avtryon/avtryon.env (mode 640, root:avtryon, written
 # only the first time: XMAX_* come from the local services/api/.env, TICKET_SECRET is made on the server; nothing is
 # printed). The service listens on 127.0.0.1:8310; nginx serves it at https://<host>/avtryon/api/. Other sites on the
 # server are not touched: one include line goes into the 443 server block, after a backup, and nginx reloads only when
