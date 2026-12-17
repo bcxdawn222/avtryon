@@ -42,7 +42,8 @@ function limiter(limit: number, windowMs: number, now: () => number) {
 const fail = (reply: FastifyReply, status: number, code: string, message: string) => reply.code(status).send({ success: false, code, message });
 
 export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps) {
-  const app = Fastify({ logger, bodyLimit: 64 * 1024 });
+  // Behind nginx every socket is 127.0.0.1; rate limits must count the client nginx forwards, and only from it.
+  const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy: config.trustProxy.length ? [...config.trustProxy] : false });
   const book = sqliteBook(db);
   const forward = createForwarder({ config, book, fetchImpl, now, garmentAllowed: (accountId, url) => hasGarmentUrl(db, accountId, url) });
   const loginLimit = limiter(10, 60_000, now);
