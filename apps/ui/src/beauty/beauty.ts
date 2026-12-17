@@ -39,6 +39,8 @@ export type BeautyState = {
   intensity: number;
 };
 
+export type BeautyParams = Omit<BeautyState, 'enabled'>;
+
 export type EffectUniforms = {
   readonly smoothing: number;
   readonly whiten: number;
