@@ -23,6 +23,15 @@ describe('upload size', () => {
     const stream = input.captureStream(30);
     video.muted = true;
     video.srcObject = stream;
+    // A headless browser without a GPU (CI) only presents frames of a video that is in the page and whose source keeps
+    // changing, so the video is attached and the canvas is repainted until the first frame arrives.
+    document.body.append(video);
+    let shade = 0;
+    const repaint = setInterval(() => {
+      shade = (shade + 40) % 256;
+      ctx.fillStyle = `rgb(0, 0, ${shade})`;
+      ctx.fillRect(0, 0, 1920, 1080);
+    }, 50);
     const videoFormat = new RealtimeVideoFormat({ ...cameraUploadSize(input, X21), fps: 24 });
     const source = createFrameSource(video, videoFormat);
     try {
@@ -37,9 +46,11 @@ describe('upload size', () => {
       ctx.fillRect(0, 0, 1920, 1080);
       expect(await first).toEqual([1280, 720, 1280, 720]);
     } finally {
+      clearInterval(repaint);
       await source.stop();
       stream.getTracks().forEach(track => track.stop());
       video.srcObject = null;
+      video.remove();
     }
   });
 
