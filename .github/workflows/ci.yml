@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: |
+            apps/ui/pnpm-lock.yaml
+            services/api/pnpm-lock.yaml
+
+      - name: Run lint gate
+        env:
+          AK_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+        run: python scripts/check-lint.py --ci
+
+      - name: UI install
+        run: pnpm -C apps/ui install --frozen-lockfile
+
+      - name: UI typecheck
+        run: pnpm -C apps/ui typecheck
+
+      - name: Ensure Microsoft Edge for UI tests
+        run: |
+          if [ ! -x /opt/microsoft/msedge/msedge ]; then
+            pnpm -C apps/ui exec playwright install --with-deps msedge
+          fi
+
+      - name: UI test
+        run: pnpm -C apps/ui test
+
+      - name: UI build
+        run: pnpm -C apps/ui build
+
+      - name: API install
+        run: pnpm -C services/api install --frozen-lockfile
+
+      - name: API typecheck
+        run: pnpm -C services/api typecheck
+
+      - name: API test
+        run: pnpm -C services/api test
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: |
+            apps/ui/pnpm-lock.yaml
+            services/api/pnpm-lock.yaml
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build and test (UI, host, vcam, API)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
+
+      - name: Upload host artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: avtryon-host-win-x64
+          path: out/host
