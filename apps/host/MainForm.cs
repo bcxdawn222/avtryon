@@ -51,6 +51,7 @@ sealed class MainForm : Form
         await web.EnsureCoreWebView2Async(env);
         Reached(Stage.WebView2Ready);
         var core = web.CoreWebView2;
+        core.PermissionRequested += (_, e) => e.State = Permissions.Decide(e.PermissionKind, e.Uri, BundledHost, options.UiUrl);
         try
         {
             ring = FrameRing.Open(options.RingPath ?? FrameRing.DefaultPath);

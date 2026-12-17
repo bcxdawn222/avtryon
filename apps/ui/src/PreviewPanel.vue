@@ -1,38 +1,80 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import type { Card } from './compositor/cards';
-import { compositor, readout, setSource, sharedWithHost } from './output';
+import { computed, onMounted, ref } from 'vue';
+import { camera, type CameraInfo } from './camera/camera';
+import { consent } from './consent/consent';
+import { compositor, drawn, readout, sharedWithHost } from './output';
 
 // Local preview of exactly what other apps receive: the output compositor's canvas, label included.
-// Camera and try-on sources arrive in PR4 / PR5; until then the three cards can be picked here.
-const cards: { card: Card; name: string }[] = [
-  { card: 'test', name: '测试卡' },
-  { card: 'connecting', name: '连接卡' },
-  { card: 'paused', name: '暂停卡' },
-];
+const REMEMBERED = 'avtryon.camera';
+const DRAWN = { camera: '摄像头', result: '换装画面', test: '测试卡', connecting: '连接卡', paused: '暂停卡' } as const;
+const FAILED = {
+  denied: '没有拿到摄像头权限。',
+  notFound: '没有找到可用的摄像头（avtryon Camera 是输出，不能当输入）。',
+  busy: '摄像头打不开，可能正被别的软件占用，关掉它再试。',
+  other: '摄像头打不开。',
+} as const;
 
 const host = ref<HTMLDivElement>();
-const current = ref<Card>('test');
+const cameras = ref<CameraInfo[]>([]);
+const chosen = ref(localStorage.getItem(REMEMBERED) ?? '');
+const status = camera.status;
+const running = computed(() => status.value.kind === 'on' || status.value.kind === 'opening');
+// Before the first open the browser hides device ids and names, so only the default entry is offered.
+const choices = computed(() => cameras.value.filter((c) => c.deviceId));
 
-function pick(card: Card): void {
-  current.value = card;
-  setSource({ kind: 'card', card });
+const line = computed(() => {
+  const s = status.value;
+  switch (s.kind) {
+    case 'off':
+      return '摄像头没开，对方看到的是暂停卡。';
+    case 'opening':
+      return '正在打开摄像头…';
+    case 'on':
+      return `正在使用：${s.label || '摄像头'}`;
+    case 'failed':
+      return FAILED[s.reason];
+    case 'lost':
+      return `摄像头断开了（${s.label || '摄像头'}），插好后点「打开摄像头」。`;
+  }
+});
+
+async function start(): Promise<void> {
+  const grant = consent.grant();
+  if (!grant) return;
+  await camera.open(grant, chosen.value || undefined);
+  const s = status.value;
+  if (s.kind === 'on' && s.deviceId) {
+    chosen.value = s.deviceId;
+    localStorage.setItem(REMEMBERED, s.deviceId);
+  }
+  cameras.value = await camera.devices();
 }
 
-onMounted(() => {
+function choose(): void {
+  localStorage.setItem(REMEMBERED, chosen.value);
+  if (running.value) void start();
+}
+
+onMounted(async () => {
   host.value?.append(compositor.canvas);
-  pick('test');
+  cameras.value = await camera.devices();
 });
 </script>
 
 <template>
   <section class="preview">
-    <div class="cards">
-      <button v-for="c in cards" :key="c.card" :class="{ on: c.card === current }" @click="pick(c.card)">{{ c.name }}</button>
+    <div class="controls">
+      <select v-model="chosen" :disabled="status.kind === 'opening'" aria-label="摄像头" @change="choose">
+        <option value="">默认摄像头</option>
+        <option v-for="(c, i) in choices" :key="c.deviceId" :value="c.deviceId">{{ c.label || `摄像头 ${i + 1}` }}</option>
+      </select>
+      <button v-if="!running" class="primary" @click="start">打开摄像头</button>
+      <button v-else :disabled="status.kind === 'opening'" @click="camera.close()">关闭摄像头</button>
+      <span class="status" role="status">{{ line }}</span>
     </div>
     <div ref="host" class="screen"></div>
     <p class="meta">
-      对方看到的画面 · 1280×720 · 30fps ·
+      对方看到的画面 · 1280×720 · 30fps · 画面：{{ drawn ? DRAWN[drawn] : '…' }} ·
       {{ sharedWithHost ? `已送往虚拟摄像头，读出：${readout ?? '…'}` : '只在本页预览（没有宿主）' }}
     </p>
   </section>
@@ -40,9 +82,12 @@ onMounted(() => {
 
 <style>
 .preview { max-width: 960px; }
-.cards { display: flex; gap: 8px; margin-bottom: 12px; }
-.cards button { padding: 6px 14px; border: 1px solid #3c4043; border-radius: 6px; background: #1d2026; color: #e6e6e6; font: inherit; cursor: pointer; }
-.cards button.on { border-color: #8ab4f8; color: #8ab4f8; }
+.controls { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.controls select, .controls button { padding: 6px 12px; border: 1px solid #3c4043; border-radius: 6px; background: #1d2026; color: #e6e6e6; font: inherit; }
+.controls button { cursor: pointer; }
+.controls button.primary { border-color: #8ab4f8; color: #8ab4f8; }
+.controls button:disabled, .controls select:disabled { opacity: 0.5; cursor: default; }
+.controls .status { color: #9aa0a6; font-size: 13px; }
 .screen canvas { display: block; width: 100%; height: auto; border-radius: 8px; background: #000; }
 .meta { margin: 8px 0 0; color: #9aa0a6; font-size: 13px; }
 </style>

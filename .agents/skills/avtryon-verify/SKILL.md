@@ -110,3 +110,4 @@ gotchas. Read the index before driving the app, then follow the matching file.
 - `python scripts/verify/host_ready.py [--built]`: doctor check: the host is built, running, and its page reported ready (already wired in scripts/verify/control.json).
 - `powershell -File scripts/verify/window-shot.ps1 -ProcessId <pid> -Out .kh/tmp/evidence/<name>.png`: evidence: screenshot the host window (or any window) by process id, even when covered.
 - `node scripts/verify/consent_drive.mjs [evidence dir]`: first-run consent, revoke, restart and version change in the real host; see `features/consent.md`.
+- `node scripts/verify/camera_drive.mjs [--fake] [evidence dir]`: camera passthrough in the real host: open, close, revoke, avtryon Camera output; see features/camera.md.

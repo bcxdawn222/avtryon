@@ -41,4 +41,5 @@ this order: `Sub-features`, `How to get to it (user's view)`, `Driving it` (star
 ## Features
 
 - [First-run consent and revoke](./consent.md) covers the consent page, accept, revoke in 设置, restart and agreement version change.
+- [Camera passthrough](./camera.md) covers opening, choosing and closing the camera, and what the output shows.
 - [TODO] the other features users use most, one linked file each (kh-verify Build writes them)
