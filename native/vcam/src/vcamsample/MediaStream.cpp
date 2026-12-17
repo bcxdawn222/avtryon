@@ -31,6 +31,10 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 		RETURN_IF_FAILED(MFCreateMediaType(&type));
 		type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
 		type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+		RETURN_IF_FAILED(type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709));
+		RETURN_IF_FAILED(type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
+		RETURN_IF_FAILED(type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709));
+		RETURN_IF_FAILED(type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
 		type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
 		type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
 		MFSetAttributeSize(type.get(), MF_MT_FRAME_SIZE, width, height);
