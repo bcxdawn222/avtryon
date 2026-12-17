@@ -1,6 +1,7 @@
 import { UPLOAD_FPS, UPLOAD_KBPS, uploadSize } from './format';
 import { createFrameSource } from './frame-source';
 import { promptOf, type Look } from './look';
+import type { LinkStatsPatch } from './stats';
 
 // The only place that uses the Xmax Web SDK, loaded on first use. The SDK holds our av1 ticket as its API key and,
 // through build/xmax-proxy.ts, only calls services/api.
@@ -20,13 +21,15 @@ export type LinkOptions = {
   readonly video: HTMLVideoElement;
   /** The session failed on its own (network, quota, server). */
   onLost(message: string): void;
+  /** Periodic uplink/downlink video statistics from the realtime transport. */
+  onStats?(patch: LinkStatsPatch): void;
 };
 
 export type OpenLink = (options: LinkOptions) => Promise<XmaxLink>;
 
 const CLOSE_TIMEOUT_MS = 4000;
 
-export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost }) => {
+export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onStats }) => {
   const sdk = await import('@xmaxai/web-sdk');
   const client = new sdk.XmaxClient(new sdk.XmaxConfiguration({
     apiKey: ticket, environment: sdk.XmaxEnvironment.china, loggerOptions: sdk.XmaxLoggerOption.none,
@@ -53,6 +56,22 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost }) =
   await manager.setStateListener((state) => {
     if (!closed && state.reason?.kind === 'failure') onLost(state.reason.error.message || String(state.reason.error.code));
   });
+  if (onStats) {
+    await manager.setDownlinkVideoStatisticsListener((s) => {
+      if (closed) return;
+      onStats({
+        arrivalFps: s ? (s.decodeFrameRate ?? s.renderFrameRate ?? null) : null,
+        delayMs: s ? (s.endToEndDelayMs ?? null) : null,
+        downlinkKbps: s ? (s.bitrateKbps ?? null) : null,
+      });
+    });
+    await manager.setUplinkVideoStatisticsListener((s) => {
+      if (closed) return;
+      onStats({
+        uplinkKbps: s ? (s.bitrateKbps ?? null) : null,
+      });
+    });
+  }
   await manager.setRemoteAudioVolume(0);
   const size = uploadSize({ width: video.videoWidth, height: video.videoHeight }, sdk.supportedVideoFormats(model));
   const source = createFrameSource(video, new sdk.RealtimeVideoFormat({

@@ -41,20 +41,156 @@ function stop(): void {
 <template>
   <section class="tryon">
     <div class="row">
-      <button v-if="!running" class="primary" type="button" :disabled="!cameraOn || !chosen || !api.signedIn.value" @click="start">开始实时生成</button>
-      <button v-else type="button" @click="stop">结束实时生成</button>
+      <button v-if="!running" class="primary" type="button" :disabled="!cameraOn || !chosen || !api.signedIn.value" @click="start">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M8 5.5v13l11-6.5-11-6.5Z" />
+        </svg>
+        <span>开始实时生成</span>
+      </button>
+      <button v-else class="danger" type="button" @click="stop">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+        </svg>
+        <span>结束实时生成</span>
+      </button>
       <label class="muted"><input v-model="showOriginalOnDrop" type="checkbox" /> 断线时显示原画（会露出原来的衣服）</label>
     </div>
-    <p class="line" role="status" aria-live="polite">{{ line }}</p>
+    <p class="line" role="status" aria-live="polite">
+      <span
+        class="status-dot"
+        :class="{
+          live: status.kind === 'on' && status.fresh,
+          warn: status.kind === 'starting' || (status.kind === 'on' && !status.fresh),
+          err: status.kind === 'failed',
+        }"
+        aria-hidden="true"
+      />
+      <span>{{ line }}</span>
+    </p>
   </section>
 </template>
 
 <style>
-.tryon { margin-top: 12px; padding: 10px 14px; border: 1px solid #3c4043; border-radius: 8px; background: #16181d; }
-.tryon .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
-.tryon button { padding: 8px 18px; border: 1px solid #3c4043; border-radius: 6px; background: #1d2026; color: #e6e6e6; font: inherit; cursor: pointer; }
-.tryon button.primary { border-color: #8ab4f8; background: #1f3a5f; color: #e6e6e6; }
-.tryon button:disabled { opacity: 0.5; cursor: default; }
-.tryon .muted { color: #9aa0a6; font-size: 13px; }
-.tryon .line { margin: 0; color: #9aa0a6; font-size: 13px; }
+.tryon {
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.tryon .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+
+.tryon button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 10px 22px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.tryon button.primary {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  box-shadow: var(--primary-shadow);
+}
+
+.tryon button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
+}
+
+.tryon button.primary:active:not(:disabled) {
+  background: var(--primary-active);
+  transform: translateY(0);
+}
+
+.tryon button.danger {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  box-shadow: var(--danger-shadow);
+}
+
+.tryon button.danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.44);
+}
+
+.tryon button.danger:active:not(:disabled) {
+  background: var(--danger-active);
+  transform: translateY(0);
+}
+
+.tryon button:disabled {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  box-shadow: none;
+  opacity: 0.7;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.tryon .muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tryon .line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.tryon .status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+
+.tryon .status-dot.live {
+  background: var(--success);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
+}
+
+.tryon .status-dot.warn {
+  background: var(--warning);
+}
+
+.tryon .status-dot.err {
+  background: var(--danger);
+}
 </style>

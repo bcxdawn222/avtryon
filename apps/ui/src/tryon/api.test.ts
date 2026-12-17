@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi } from './api';
+import { ApiError, createApi, formatDuration, formatSpan } from './api';
 
 function memory() {
   const data = new Map<string, string>();
@@ -34,10 +34,52 @@ describe('api client', () => {
     expect(storage.data.has('avtryon.login')).toBe(false);
   });
 
+  it('an error without our code shows a plain Chinese line, not the raw text', async () => {
+    const api = createApi('http://api.test/api', async () => json(404, { message: 'Route GET:/api/me/usage not found', error: 'Not Found', statusCode: 404 }), memory());
+    await expect(api.me()).rejects.toMatchObject({ status: 404, code: 'HTTP_ERROR', message: 'avtryon 服务版本不对，请重启服务后再试' });
+    const bad = createApi('http://api.test/api', async () => new Response('<html>bad gateway</html>', { status: 502 }), memory());
+    await expect(bad.me()).rejects.toMatchObject({ status: 502, message: '请求失败（502）' });
+  });
+
   it('server errors keep their code and message; no network is OFFLINE', async () => {
     const api = createApi('http://api.test/api', async () => json(402, { code: 'TIME_EXHAUSTED', message: '时长用完了' }), memory());
     await expect(api.ticket()).rejects.toMatchObject({ status: 402, code: 'TIME_EXHAUSTED', message: '时长用完了' });
     const offline = createApi('http://api.test/api', async () => { throw new TypeError('Failed to fetch'); }, memory());
     await expect(offline.garments()).rejects.toMatchObject({ status: 0, code: 'OFFLINE' });
+  });
+
+  it('usage fetches /me/usage with the bearer token and signs out on 401', async () => {
+    const storage = memory();
+    storage.setItem('avtryon.login', 'tok');
+    const payload = { balanceMs: 3_900_000, sessions: [{ startedAt: 1_800_000_000_000, chargedMs: 60_000, state: 'closed' as const }] };
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => json(200, payload));
+    const api = createApi('http://api.test/api', fetchImpl, storage);
+    expect(await api.usage()).toEqual(payload);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('http://api.test/api/me/usage');
+    expect((fetchImpl.mock.calls[0]?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+
+    const expired = createApi('http://api.test/api', async () => json(401, { code: 'NOT_SIGNED_IN', message: '请先登录' }), storage);
+    await expect(expired.usage()).rejects.toMatchObject({ status: 401 });
+    expect(expired.signedIn.value).toBe(false);
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats zero, sub-minute, hours and minutes, and clamps negatives to zero', () => {
+    expect(formatDuration(0)).toBe('0 小时 0 分钟');
+    expect(formatDuration(59_000)).toBe('0 小时 0 分钟');
+    expect(formatDuration(65 * 60_000)).toBe('1 小时 5 分钟');
+    expect(formatDuration(-1)).toBe('0 小时 0 分钟');
+    expect(formatDuration(-90_000)).toBe('0 小时 0 分钟');
+  });
+});
+
+describe('formatSpan', () => {
+  it('keeps seconds, so a short paid session never reads as zero', () => {
+    expect(formatSpan(0)).toBe('0 秒');
+    expect(formatSpan(38_593)).toBe('39 秒');
+    expect(formatSpan(192_000)).toBe('3 分 12 秒');
+    expect(formatSpan(65 * 60_000)).toBe('1 小时 5 分');
+    expect(formatSpan(-5)).toBe('0 秒');
   });
 });

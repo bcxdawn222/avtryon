@@ -56,12 +56,93 @@ onMounted(async () => {
 </template>
 
 <style>
-.about { max-width: 960px; }
-.about h2 { margin: 0 0 4px; font-size: 22px; }
-.about h3 { margin: 24px 0 8px; font-size: 17px; }
-.about h4 { margin: 16px 0 6px; font-size: 14px; color: #9aa0a6; }
-.about .note, .about .meta { color: #9aa0a6; font-size: 13px; }
-.component { border: 1px solid #3c4043; border-radius: 6px; margin: 6px 0; padding: 6px 10px; }
-.component summary { cursor: pointer; }
-.component pre { white-space: pre-wrap; font-size: 12px; color: #c8c8c8; max-height: 320px; overflow: auto; }
+.about {
+  max-width: 960px;
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.about h2 {
+  margin: 0 0 var(--space-1);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.about h3 {
+  margin: var(--space-6) 0 var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.about h4 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.about p {
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.about ul {
+  margin: var(--space-2) 0 0;
+  padding-left: 20px;
+  color: var(--text-secondary);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.about li strong {
+  color: var(--text-primary);
+}
+
+.about .note,
+.about .meta {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.component {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  margin: var(--space-2) 0;
+  padding: 10px var(--space-3);
+  transition: border-color var(--transition-fast);
+}
+
+.component:hover {
+  border-color: var(--border-default);
+}
+
+.component summary {
+  cursor: pointer;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.component pre {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  max-height: 320px;
+  overflow: auto;
+}
 </style>

@@ -4,6 +4,8 @@ import { computed, ref } from 'vue';
 // token is kept in localStorage; a 401 on any call signs out.
 
 export type Me = { readonly name: string; readonly balanceMs: number };
+export type UsageSession = { readonly startedAt: number; readonly chargedMs: number; readonly state: 'open' | 'closed' };
+export type Usage = { readonly balanceMs: number; readonly sessions: readonly UsageSession[] };
 export type Garment = { readonly id: string; readonly name: string; readonly url: string };
 export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string; readonly scope?: 'tryon' | 'character' };
 export type Character = { readonly id: number; readonly url: string; readonly createdAt: number };
@@ -17,6 +19,20 @@ export class ApiError extends Error {
 }
 
 const KEY = 'avtryon.login';
+
+/** Formats a millisecond duration as "x 小时 y 分钟", clamping negative values to 0. */
+export function formatDuration(ms: number): string {
+  const minutes = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 60_000) : 0;
+  return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+}
+
+/** One session's charged time, to the second, so a short session never reads as nothing: 38 秒, 3 分 12 秒, 1 小时 5 分. */
+export function formatSpan(ms: number): string {
+  const s = Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : 0;
+  if (s < 60) return `${s} 秒`;
+  if (s < 3600) return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+  return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
+}
 
 /** A message for the user from anything thrown. */
 export function messageOf(error: unknown): string {
@@ -51,7 +67,10 @@ export function createApi(
     const data = (await res.json().catch(() => null)) as { code?: string; message?: string } | null;
     if (!res.ok) {
       if (res.status === 401 && path !== '/login') signOut();
-      throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.message ?? `请求失败（${res.status}）`);
+      // Only our own errors carry a code and a message written for people; anything else (a framework 404 from an
+      // older service, a proxy page) gets a plain Chinese line instead of its raw text.
+      if (data?.code && data.message) throw new ApiError(res.status, data.code, data.message);
+      throw new ApiError(res.status, 'HTTP_ERROR', res.status === 404 ? 'avtryon 服务版本不对，请重启服务后再试' : `请求失败（${res.status}）`);
     }
     return data as T;
   }
@@ -64,6 +83,7 @@ export function createApi(
       storage.setItem(KEY, issued);
     },
     me: () => call<Me>('GET', '/me'),
+    usage: () => call<Usage>('GET', '/me/usage'),
     garments: () => call<Garment[]>('GET', '/garments'),
     statement: () => call<Statement>('GET', '/characters/statement'),
     characters: () => call<Character[]>('GET', '/characters'),

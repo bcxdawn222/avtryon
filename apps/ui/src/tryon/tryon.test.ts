@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { computed, shallowRef } from 'vue';
+import { computed, shallowRef, watch } from 'vue';
 import type { CameraStatus } from '../camera/camera';
 import { CONSENT_ITEMS, createConsent } from '../consent/consent';
 import { memoryStorage } from '../consent/memory-storage';
 import { ApiError } from './api';
 import type { LinkOptions, XmaxLink } from './link';
 import { characterLook, garmentLook, type Look } from './look';
+import { EMPTY_STATS } from './stats';
 import { createTryon } from './tryon';
 
 const COAT = garmentLook({ id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' });
@@ -146,5 +147,68 @@ describe('try-on', () => {
     await flush();
     expect(tryon.status.value.kind).toBe('off');
     expect(links.length).toBe(0);
+  });
+
+  it('publishes link and render stats once per second and clears them on stop or failure', async () => {
+    const { tryon, links, grant, frameAt, checkAt } = setup();
+    const updates = vi.fn();
+    watch(tryon.stats, updates, { flush: 'sync' });
+
+    expect(tryon.stats.value).toEqual(EMPTY_STATS);
+    await tryon.start(grant(), COAT);
+    const pushStats = links[0]!.options.onStats!;
+    expect(pushStats).toBeTypeOf('function');
+
+    // Push 20 frames and link stats within the first second: Vue watcher must not fire per frame.
+    for (let i = 1; i <= 20; i += 1) frameAt(i * 45);
+    pushStats({ arrivalFps: 27, delayMs: 100, downlinkKbps: 4400 });
+    pushStats({ uplinkKbps: 1200 });
+    checkAt(900);
+    expect(tryon.stats.value).toEqual(EMPTY_STATS);
+    expect(updates).toHaveBeenCalledTimes(0);
+
+    // At 1 second, stats flush once with both link metrics and sliding-window renderFps.
+    checkAt(1000);
+    expect(tryon.stats.value).toEqual({
+      arrivalFps: 27,
+      renderFps: 20,
+      delayMs: 100,
+      uplinkKbps: 1200,
+      downlinkKbps: 4400,
+    });
+    expect(updates).toHaveBeenCalledTimes(1);
+
+    // Checks inside the next second do not trigger extra updates.
+    pushStats({ delayMs: 120 });
+    checkAt(1500);
+    expect(tryon.stats.value.delayMs).toBe(100);
+    expect(updates).toHaveBeenCalledTimes(1);
+
+    // Next 1-second boundary flushes updated delay and zero renderFps (no frames since 900 ms).
+    checkAt(2000);
+    expect(tryon.stats.value).toEqual({
+      arrivalFps: 27,
+      renderFps: 0,
+      delayMs: 120,
+      uplinkKbps: 1200,
+      downlinkKbps: 4400,
+    });
+    expect(updates).toHaveBeenCalledTimes(2);
+
+    // Stopping clears stats immediately and ignores late callbacks from the old link.
+    tryon.stop();
+    expect(tryon.stats.value).toEqual(EMPTY_STATS);
+    pushStats({ arrivalFps: 30, delayMs: 50, uplinkKbps: 900, downlinkKbps: 3000 });
+    checkAt(3000);
+    expect(tryon.stats.value).toEqual(EMPTY_STATS);
+
+    // Session failure also clears stats.
+    await tryon.start(grant(), COAT);
+    links[1]!.options.onStats?.({ arrivalFps: 25, delayMs: 90, uplinkKbps: 1000, downlinkKbps: 2500 });
+    frameAt(3100);
+    checkAt(4000);
+    expect(tryon.stats.value.arrivalFps).toBe(25);
+    links[1]!.options.onLost('dropped');
+    expect(tryon.stats.value).toEqual(EMPTY_STATS);
   });
 });
