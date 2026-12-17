@@ -52,7 +52,25 @@ if (-not (Test-Path $wilArchive)) {
     New-Item -ItemType Directory -Force -Path (Split-Path $wilArchive) | Out-Null
     Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/microsoft/wil/archive/refs/tags/v1.0.260126.7.tar.gz' -OutFile $wilArchive
 }
-Step 'vcam configure' { cmake -S (Join-Path $root 'native/vcam') -B $vcamOut -G 'Visual Studio 17 2022' -A x64 "-DWIL_ARCHIVE=$($wilArchive -replace '\\', '/')" | Out-Null }
+# The Visual Studio generator: the one an existing build dir was made with (CMake refuses to switch), else the newest
+# Visual Studio with C++ tools that vswhere finds (GitHub's windows-latest moves ahead of local machines), else 2022.
+function VsGenerator {
+    $cache = Join-Path $vcamOut 'CMakeCache.txt'
+    if (Test-Path $cache) {
+        $line = Select-String -Path $cache -Pattern '^CMAKE_GENERATOR:INTERNAL=(.+)$' | Select-Object -First 1
+        if ($line) { return $line.Matches[0].Groups[1].Value }
+    }
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        $version = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property catalog_productLineVersion
+        $major = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+        if ($version -and $major) { return "Visual Studio $($major.Split('.')[0]) $version" }
+    }
+    return 'Visual Studio 17 2022'
+}
+$generator = VsGenerator
+Write-Host "vcam generator: $generator"
+Step 'vcam configure' { cmake -S (Join-Path $root 'native/vcam') -B $vcamOut -G $generator -A x64 "-DWIL_ARCHIVE=$($wilArchive -replace '\\', '/')" | Out-Null }
 Step 'vcam build' { cmake --build $vcamOut --config Release -- /nologo /v:minimal }
 Step 'vcam test' { ctest --test-dir $vcamOut -C Release --output-on-failure | Out-Host }
 
