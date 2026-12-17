@@ -60,3 +60,4 @@ python scripts/check-lint.py --ci
 ## Tools
 
 - `Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File <repo>/scripts/verify/vcam-install.ps1 -Dll <repo>/out/vcam/Release/avtryon_vcam.dll -User DOMAIN\user -Log <repo>/.kh/tmp/vcam-install.log", then out/vcam/Release/vcamctl.exe install (absolute <repo> paths: the elevated shell starts in System32)`: first time on a machine, or after the media source CLSID changes: registers the camera DLL in HKLM (admin, one UAC; dev only, release uses the PR7 installer).
+- `bash scripts/deploy/deploy-api.sh [git ref] [root@host]`: deploying services/api to the server behind nginx HTTPS (47.116.6.0); writes /etc/avtryon/avtryon.env only on the first deploy.
