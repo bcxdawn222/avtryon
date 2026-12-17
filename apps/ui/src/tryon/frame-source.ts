@@ -1,10 +1,17 @@
 import type { RealtimeExternalFrameSink, RealtimeExternalVideoSource, RealtimeVideoFormat } from '@xmaxai/web-sdk';
 import { ORIENTATION, cropFor } from '../orientation';
+import { uploadSize, type Size } from './format';
 
 // Hands the frames the page already shows to the SDK, instead of the camera track: given the track, the RTC layer
 // would reset its capture settings under our own preview (after shanshang apps/device/src/views/cameraFrameSource.ts).
 
 const MAX_CONSECUTIVE_ERRORS = 10;
+
+export function cameraUploadSize(source: Size, supported: readonly Size[], orientation = ORIENTATION): Size {
+  const { width, height } = source;
+  const scale = Math.min(1, 1280 / Math.max(width, height), 720 / Math.min(width, height));
+  return uploadSize(cropFor(orientation, { width: Math.round(width * scale), height: Math.round(height * scale) }), supported);
+}
 
 export function createFrameSource(video: HTMLVideoElement, videoFormat: RealtimeVideoFormat): RealtimeExternalVideoSource {
   let sink: RealtimeExternalFrameSink | undefined;
@@ -12,11 +19,13 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
   let lastSent = -Infinity;
   let timestamp = 0;
   let errors = 0;
+  let resize: OffscreenCanvasRenderingContext2D | undefined;
 
   function stop(): void {
     if (callback !== undefined) video.cancelVideoFrameCallback(callback);
     callback = undefined;
     sink = undefined;
+    resize = undefined;
   }
 
   function send(now: number): void {
@@ -29,7 +38,15 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
         timestamp = Math.max(timestamp + 1, Math.round(now * 1000));
         // Portrait sends the centred 9:16 strip, the same crop the output shows (orientation.ts).
         const visibleRect = cropFor(ORIENTATION, { width: video.videoWidth, height: video.videoHeight });
-        frame = new VideoFrame(video, { timestamp, visibleRect, displayWidth: videoFormat.width, displayHeight: videoFormat.height });
+        const { width, height } = videoFormat;
+        if (visibleRect.width > width || visibleRect.height > height) {
+          resize ??= new OffscreenCanvas(width, height).getContext('2d', { alpha: false })!;
+          resize.imageSmoothingQuality = 'high';
+          resize.drawImage(video, visibleRect.x, visibleRect.y, visibleRect.width, visibleRect.height, 0, 0, width, height);
+          frame = new VideoFrame(resize.canvas, { timestamp });
+        } else {
+          frame = new VideoFrame(video, { timestamp, visibleRect, displayWidth: width, displayHeight: height });
+        }
         target.pushVideo(frame);
         lastSent = now;
         errors = 0;

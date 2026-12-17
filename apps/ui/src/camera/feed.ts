@@ -2,6 +2,7 @@ import { watch, type Ref } from 'vue';
 import type { Source } from '../compositor/compositor';
 import type { TryonStatus } from '../tryon/tryon';
 import type { Camera, CameraStatus } from './camera';
+import { monitorCamera } from './quality';
 
 // The output follows the camera and try-on status here, outside any component, whichever tab is open.
 
@@ -42,12 +43,14 @@ export type FeedDeps = {
 };
 
 export function startFeed({ camera, tryon, showOriginalOnDrop, video = cameraVideo, setSource }: FeedDeps): void {
-  watch(camera.status, (status) => {
+  watch(camera.status, (status, _previous, onCleanup) => {
     if (status.kind !== 'on') {
       video.srcObject = null;
       return;
     }
     video.srcObject = status.stream;
+    const track = status.stream.getVideoTracks()[0];
+    if (track) onCleanup(monitorCamera(video, track));
     video.play().catch((error: unknown) => console.warn('camera preview did not start:', error));
   }, { immediate: true, flush: 'sync' });
   watch(

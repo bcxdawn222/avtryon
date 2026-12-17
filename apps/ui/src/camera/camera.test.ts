@@ -11,7 +11,7 @@ function fakeStream(device: FakeDevice): MediaStream {
   const stream = canvas.captureStream(1);
   const track = stream.getVideoTracks()[0]!;
   Object.defineProperty(track, 'label', { value: device.label });
-  Object.defineProperty(track, 'getSettings', { value: () => ({ deviceId: device.deviceId }) });
+  Object.defineProperty(track, 'getSettings', { value: () => ({ deviceId: device.deviceId, width: 1280, height: 720, frameRate: 30 }) });
   return stream;
 }
 
@@ -50,12 +50,52 @@ describe('camera', () => {
   it('opens the chosen camera, video only, and stops every track on close', async () => {
     const { camera, getUserMedia, streams } = setup();
     await camera.open('cam-2');
-    expect(getUserMedia.mock.calls[0]?.[0]).toMatchObject({ audio: false, video: { deviceId: { exact: 'cam-2' } } });
+    expect(getUserMedia.mock.calls[0]?.[0]).toMatchObject({
+      audio: false,
+      video: { deviceId: { exact: 'cam-2' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+    });
     expect(camera.status.value).toMatchObject({ kind: 'on', deviceId: 'cam-2', label: 'USB Camera' });
     camera.close();
     expect(live(streams[0]!)).toBe(false);
     expect(kind(camera.status.value)).toBe('off');
     expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['OverconstrainedError', 'ConstraintNotSatisfiedError'])('falls back from 1080p to 720p on %s while keeping 30 fps', async (name) => {
+    const { camera, getUserMedia } = setup();
+    getUserMedia.mockRejectedValueOnce(new DOMException('resolution', name));
+    await camera.open('cam-2');
+    expect(camera.status.value).toMatchObject({ kind: 'on', label: 'USB Camera' });
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    const common = { deviceId: { exact: 'cam-2' }, frameRate: { min: 24, ideal: 30 } };
+    expect(getUserMedia).toHaveBeenNthCalledWith(1, {
+      audio: false, video: { ...common, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    });
+    expect(getUserMedia).toHaveBeenNthCalledWith(2, {
+      audio: false, video: { ...common, width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    camera.close();
+  });
+
+  it('keeps the chosen device when both preferred sizes fail', async () => {
+    const { camera, getUserMedia } = setup();
+    const failure = new DOMException('resolution', 'OverconstrainedError');
+    getUserMedia.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+    await camera.open('cam-2');
+    expect(getUserMedia).toHaveBeenNthCalledWith(3, { audio: false, video: { deviceId: { exact: 'cam-2' } } });
+    expect(camera.status.value.kind).toBe('on');
+    camera.close();
+  });
+
+  it('does not retry a rejected resolution after close', async () => {
+    const { camera, getUserMedia, holdNext } = setup([INTEGRATED], 'OverconstrainedError');
+    const release = holdNext();
+    const opening = camera.open('cam-1');
+    camera.close();
+    release();
+    await opening;
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(camera.status.value.kind).toBe('off');
   });
 
   it('a stream that arrives after close is stopped and not kept', async () => {
@@ -109,8 +149,9 @@ describe('camera', () => {
     ['NotFoundError', 'notFound'],
     ['TypeError', 'other'],
   ])('%s ends in failed: %s', async (name, reason) => {
-    const { camera } = setup([INTEGRATED], name);
+    const { camera, getUserMedia } = setup([INTEGRATED], name);
     await camera.open();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
     expect(camera.status.value).toEqual({ kind: 'failed', reason });
   });
 

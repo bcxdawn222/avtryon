@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BEAUTY, toEffectUniforms, type EffectUniforms } from '../beauty/beauty';
 import { createCompositor } from './compositor';
+import { applyEffectCpu } from './effect-reference';
 import { FRAME } from './layout';
 import { NV12_BYTES, rgbaToNv12 } from './nv12';
 
@@ -18,151 +19,6 @@ const IDENTITY: EffectUniforms = {
   fade: 0,
   grain: 0,
 };
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-function mix(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function luma(r: number, g: number, b: number): number {
-  return r * 0.299 + g * 0.587 + b * 0.114;
-}
-
-function skinMask(r: number, g: number, b: number): number {
-  const y = luma(r, g, b);
-  const cb = (b - y) * 0.564 + 0.5;
-  const cr = (r - y) * 0.713 + 0.5;
-  let m = smoothstep(0.24, 0.32, cb) * (1 - smoothstep(0.52, 0.60, cb));
-  m *= smoothstep(0.48, 0.53, cr) * (1 - smoothstep(0.68, 0.75, cr));
-  m *= smoothstep(0.06, 0.14, y);
-  return m;
-}
-
-function sampleLinear(
-  rgba: Uint8ClampedArray,
-  w: number,
-  h: number,
-  u: number,
-  v: number,
-): [number, number, number] {
-  const x = clamp(u * w - 0.5, 0, w - 1);
-  const y = clamp(v * h - 0.5, 0, h - 1);
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const x1 = Math.min(x0 + 1, w - 1);
-  const y1 = Math.min(y0 + 1, h - 1);
-  const fx = x - x0;
-  const fy = y - y0;
-  const i00 = (y0 * w + x0) * 4;
-  const i10 = (y0 * w + x1) * 4;
-  const i01 = (y1 * w + x0) * 4;
-  const i11 = (y1 * w + x1) * 4;
-  const out: [number, number, number] = [0, 0, 0];
-  for (let c = 0; c < 3; c += 1) {
-    const top = mix(rgba[i00 + c]!, rgba[i10 + c]!, fx);
-    const bot = mix(rgba[i01 + c]!, rgba[i11 + c]!, fx);
-    out[c] = mix(top, bot, fy) / 255;
-  }
-  return out;
-}
-
-/** CPU reference implementation matching the beauty/filter fragment shader in effect.ts. */
-function applyEffectCpu(rgba: Uint8ClampedArray, w: number, h: number, u: EffectUniforms): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(rgba.length);
-  const tx = 1.5 / w;
-  const ty = 1.5 / h;
-  const offsets: readonly [number, number][] = [
-    [tx, 0], [-tx, 0], [0, ty], [0, -ty],
-    [tx, ty], [-tx, -ty], [tx, -ty], [-tx, ty],
-  ];
-
-  for (let y = 0; y < h; y += 1) {
-    const v = (y + 0.5) / h;
-    const fy = y + 0.5;
-    for (let x = 0; x < w; x += 1) {
-      const uu = (x + 0.5) / w;
-      const fx = x + 0.5;
-      const idx = (y * w + x) * 4;
-      const or = rgba[idx]! / 255;
-      const og = rgba[idx + 1]! / 255;
-      const ob = rgba[idx + 2]! / 255;
-
-      let br = or * 4;
-      let bg = og * 4;
-      let bb = ob * 4;
-      for (const [dx, dy] of offsets) {
-        const [sr, sg, sb] = sampleLinear(rgba, w, h, uu + dx, v + dy);
-        br += sr;
-        bg += sg;
-        bb += sb;
-      }
-      br /= 12;
-      bg /= 12;
-      bb /= 12;
-
-      const skin = skinMask(or, og, ob);
-      const amount = clamp(u.smoothing * (0.35 + 0.65 * skin), 0, 1);
-      let r = mix(or, br, amount) + (or - br) * u.clarity * 0.9;
-      let g = mix(og, bg, amount) + (og - bg) * u.clarity * 0.9;
-      let b = mix(ob, bb, amount) + (ob - bb) * u.clarity * 0.9;
-
-      r = (r - 0.5) * u.contrast + 0.5 + u.brightness;
-      g = (g - 0.5) * u.contrast + 0.5 + u.brightness;
-      b = (b - 0.5) * u.contrast + 0.5 + u.brightness;
-
-      const l = luma(r, g, b);
-      r = mix(l, r, u.saturation);
-      g = mix(l, g, u.saturation);
-      b = mix(l, b, u.saturation);
-
-      r += u.temperature * 0.09 - u.tint * 0.02;
-      g += u.tint * 0.05;
-      b -= u.temperature * 0.09 + u.tint * 0.02;
-
-      r = mix(r, r * 0.82 + 0.18, u.fade);
-      g = mix(g, g * 0.82 + 0.18, u.fade);
-      b = mix(b, b * 0.82 + 0.18, u.fade);
-
-      const lift = clamp(u.whiten * (0.5 + 0.5 * skin), 0, 1);
-      r = mix(r, r + (1 - r) * 0.30, lift);
-      g = mix(g, g + (1 - g) * 0.30, lift);
-      b = mix(b, b + (1 - b) * 0.30, lift);
-
-      const rosyScale = u.rosy * (0.35 + 0.65 * skin);
-      r += 0.10 * rosyScale;
-      g += 0.01 * rosyScale;
-      b += 0.03 * rosyScale;
-
-      const dx = uu - 0.5;
-      const dy = v - 0.5;
-      const vig = 1 - u.vignette * smoothstep(0.35, 0.85, Math.hypot(dx, dy));
-      r *= vig;
-      g *= vig;
-      b *= vig;
-
-      const s = Math.sin(fx * 12.9898 + fy * 78.233) * 43758.5453;
-      const n = (s - Math.floor(s)) - 0.5;
-      const grain = n * u.grain * 0.12;
-      r += grain;
-      g += grain;
-      b += grain;
-
-      out[idx] = Math.round(clamp(r, 0, 1) * 255);
-      out[idx + 1] = Math.round(clamp(g, 0, 1) * 255);
-      out[idx + 2] = Math.round(clamp(b, 0, 1) * 255);
-      out[idx + 3] = 255;
-    }
-  }
-  return out;
-}
 
 /** Rich test frame covering skin tones, gradients, sharp edges and fine texture. */
 function testFrame(w = FRAME.width, h = FRAME.height): HTMLCanvasElement {
@@ -241,6 +97,102 @@ describe('unified GPU beauty + NV12 pipeline', () => {
       expect(yStats.max).toBeLessThanOrEqual(3);
       expect(uvStats.mean).toBeLessThanOrEqual(1);
       expect(uvStats.max).toBeLessThanOrEqual(3);
+    } finally {
+      comp.dispose();
+    }
+  });
+
+  it('feathers whitening inside the skin edge without lifting gray or blue pixels', () => {
+    const src = testFrame();
+    const ctx = src.getContext('2d')!;
+    ctx.fillStyle = '#3164d8';
+    ctx.fillRect(0, 0, 100, 100);
+    ctx.fillStyle = '#e4b394';
+    ctx.fillRect(100, 0, 100, 100);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(200, 0, 100, 100);
+    ctx.fillStyle = '#eeeeee';
+    ctx.fillRect(250, 0, 50, 100);
+    ctx.fillStyle = '#d2c5b8';
+    ctx.fillRect(300, 0, 50, 100);
+    ctx.fillStyle = '#e1c7a5';
+    ctx.fillRect(350, 0, 50, 100);
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    try {
+      comp.setSource({ kind: 'camera', picture: src });
+      comp.setEffect({ ...IDENTITY, whiten: 1, rosy: 1 });
+      expect(comp.readFrame(new Uint8Array(NV12_BYTES)).readout).toBe('gpu');
+      const row = comp.canvas.getContext('2d')!.getImageData(0, 50, 400, 1).data;
+      expect([...row.slice(99 * 4, 100 * 4)]).toEqual([49, 100, 216, 255]);
+      expect([...row.slice(200 * 4, 201 * 4)]).toEqual([128, 128, 128, 255]);
+      expect([...row.slice(275 * 4, 276 * 4)]).toEqual([238, 238, 238, 255]);
+      expect([...row.slice(325 * 4, 326 * 4)]).toEqual([210, 197, 184, 255]);
+      expect([...row.slice(375 * 4, 376 * 4)]).toEqual([225, 199, 165, 255]);
+      const blue = (x: number) => row[x * 4 + 2]!;
+      expect(blue(100)).toBeGreaterThan(148);
+      expect(blue(100)).toBeLessThan(blue(101));
+      expect(blue(101)).toBeLessThan(blue(102));
+      expect(blue(102)).toBe(188);
+    } finally {
+      comp.dispose();
+    }
+  });
+
+  it('limits non-skin smoothing to 10% while smoothing skin texture', () => {
+    const src = testFrame();
+    const ctx = src.getContext('2d')!;
+    ctx.fillStyle = '#969696';
+    ctx.fillRect(0, 0, 100, 100);
+    ctx.fillStyle = '#787878';
+    ctx.fillRect(50, 50, 1, 1);
+    ctx.fillStyle = '#e4b394';
+    ctx.fillRect(100, 0, 100, 100);
+    ctx.fillStyle = '#c69576';
+    ctx.fillRect(150, 50, 1, 1);
+    ctx.fillStyle = '#101010';
+    ctx.fillRect(170, 40, 1, 20);
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    try {
+      comp.setSource({ kind: 'camera', picture: src });
+      comp.setEffect({ ...IDENTITY, smoothing: 1 });
+      expect(comp.readFrame(new Uint8Array(NV12_BYTES)).readout).toBe('gpu');
+      const row = comp.canvas.getContext('2d')!.getImageData(0, 50, 200, 1).data;
+      expect(row[50 * 4]! - 120).toBeLessThanOrEqual(2);
+      expect(row[150 * 4]! - 198).toBeGreaterThan(10);
+      expect(row[170 * 4]!).toBeLessThanOrEqual(18);
+      expect(row[169 * 4]!).toBeGreaterThanOrEqual(225);
+    } finally {
+      comp.dispose();
+    }
+  });
+
+  it('limits only luma detail and adapts to the current stream, including try-on results', () => {
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    const detail = (height: number, kind: 'camera' | 'result') => {
+      const source = testFrame(height * 16 / 9, height);
+      const ctx = source.getContext('2d')!;
+      ctx.fillStyle = '#787878';
+      ctx.fillRect(0, 0, source.width, source.height);
+      ctx.fillStyle = '#9a9086';
+      ctx.fillRect(source.width / 2, 0, source.width / 2, source.height);
+      comp.setSource({ kind, picture: source });
+      const read = (clarity: number) => {
+        comp.setEffect({ ...IDENTITY, clarity });
+        expect(comp.readFrame(new Uint8Array(NV12_BYTES)).readout).toBe('gpu');
+        return comp.canvas.getContext('2d')!.getImageData(640, 300, 1, 1).data;
+      };
+      const raw = read(0);
+      const sharp = read(1);
+      const delta = [0, 1, 2].map(channel => sharp[channel]! - raw[channel]!);
+      expect(Math.max(...delta) - Math.min(...delta)).toBeLessThanOrEqual(1);
+      expect(Math.max(...delta)).toBeLessThanOrEqual(7);
+      return delta[0]!;
+    };
+    try {
+      const full = detail(1080, 'camera');
+      expect(full).toBeGreaterThan(0);
+      expect(detail(360, 'result')).toBeLessThan(full);
+      expect(detail(1080, 'result')).toBe(full);
     } finally {
       comp.dispose();
     }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { uploadSize } from './format';
+import { cameraUploadSize, createFrameSource } from './frame-source';
+import { RealtimeVideoFormat } from '@xmaxai/web-sdk';
 
 // x2.1, as supportedVideoFormats('x2.1') reports it.
 const X21 = [
@@ -11,6 +13,43 @@ const X21 = [
 ];
 
 describe('upload size', () => {
+  it('submits a physically downscaled frame, not a 1080p buffer with a smaller display size', async () => {
+    const input = document.createElement('canvas');
+    input.width = 1920;
+    input.height = 1080;
+    const ctx = input.getContext('2d')!;
+    ctx.fillRect(0, 0, 1920, 1080);
+    const video = document.createElement('video');
+    const stream = input.captureStream(30);
+    video.muted = true;
+    video.srcObject = stream;
+    const videoFormat = new RealtimeVideoFormat({ ...cameraUploadSize(input, X21), fps: 24 });
+    const source = createFrameSource(video, videoFormat);
+    try {
+      await video.play();
+      const first = new Promise<number[]>((resolve, reject) => {
+        void source.start({
+          videoFormat, isRequestingFrames: true, reportError: reject, pushAudio() {},
+          pushVideo(frame) { resolve([frame.codedWidth, frame.codedHeight, frame.displayWidth, frame.displayHeight]); },
+        }).catch(reject);
+      });
+      ctx.fillStyle = 'blue';
+      ctx.fillRect(0, 0, 1920, 1080);
+      expect(await first).toEqual([1280, 720, 1280, 720]);
+    } finally {
+      await source.stop();
+      stream.getTracks().forEach(track => track.stop());
+      video.srcObject = null;
+    }
+  });
+
+  it.each(['portrait', 'landscape'] as const)('keeps the 720p upload budget before the %s crop', orientation => {
+    const expected = orientation === 'portrait' ? { width: 404, height: 720 } : { width: 1280, height: 720 };
+    for (const height of [720, 1080, 1440, 2160]) {
+      expect(cameraUploadSize({ width: height * 16 / 9, height }, X21, orientation)).toEqual(expected);
+    }
+    expect(cameraUploadSize({ width: 640, height: 360 }, X21, orientation).height).toBe(360);
+  });
   it('a 720p laptop camera goes as it is', () => expect(uploadSize({ width: 1280, height: 720 }, X21)).toEqual({ width: 1280, height: 720 }));
   it('a 4K camera is scaled into 1920x1080', () => expect(uploadSize({ width: 3840, height: 2160 }, X21)).toEqual({ width: 1920, height: 1080 }));
   it('4:3 picks the 4:3 format', () => expect(uploadSize({ width: 2048, height: 1536 }, X21)).toEqual({ width: 1536, height: 1152 }));

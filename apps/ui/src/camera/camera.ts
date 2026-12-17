@@ -1,4 +1,5 @@
 import { computed, shallowRef, type ComputedRef } from 'vue';
+import { configureCamera } from './quality';
 
 // The only place the page opens a camera (lint camera_boundary). avtryon's own virtual camera is never an input: its
 // picture is our output, so reading it would loop.
@@ -45,16 +46,20 @@ export function createCamera(media: () => CameraDevices = () => navigator.mediaD
       .map((d) => ({ deviceId: d.deviceId, label: d.label }));
   }
 
-  function request(deviceId?: string): Promise<MediaStream> {
-    return media().getUserMedia({
-      audio: false,
-      video: {
-        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 },
-      },
-    });
+  async function request(deviceId?: string): Promise<MediaStream> {
+    const requested = ticket;
+    const device = deviceId ? { deviceId: { exact: deviceId } } : {};
+    for (const [width, height] of [[1920, 1080], [1280, 720]] as const) {
+      try {
+        return await media().getUserMedia({
+          audio: false,
+          video: { ...device, width: { ideal: width }, height: { ideal: height }, frameRate: { min: 24, ideal: 30 } },
+        });
+      } catch (error) {
+        if (requested !== ticket || !isConstraintFailure(error)) throw error;
+      }
+    }
+    return media().getUserMedia({ audio: false, video: device });
   }
 
   function adopt(stream: MediaStream): void {
@@ -82,9 +87,12 @@ export function createCamera(media: () => CameraDevices = () => navigator.mediaD
         stopTracks(stream);
         stream = null;
         const other = (await devices())[0];
+        if (!current()) return;
         if (!other) throw new DOMException('only avtryon Camera is available', 'NotFoundError');
         stream = await request(other.deviceId);
       }
+      const track = stream.getVideoTracks()[0];
+      if (current() && track) await configureCamera(track, current);
     } catch (error) {
       if (stream) stopTracks(stream);
       if (current()) status.value = { kind: 'failed', reason: failureOf(error) };
@@ -99,10 +107,11 @@ export function createCamera(media: () => CameraDevices = () => navigator.mediaD
 
   // A remembered camera that is gone (unplugged, renamed) falls back to the default one.
   async function requestRemembered(deviceId?: string): Promise<MediaStream> {
+    const requested = ticket;
     try {
       return await request(deviceId);
     } catch (error) {
-      if (deviceId && error instanceof DOMException && (error.name === 'OverconstrainedError' || error.name === 'NotFoundError')) {
+      if (requested === ticket && deviceId && failureOf(error) === 'notFound') {
         return request();
       }
       throw error;
@@ -112,6 +121,11 @@ export function createCamera(media: () => CameraDevices = () => navigator.mediaD
   return { status: computed(() => status.value), open, devices, close };
 }
 
+function isConstraintFailure(error: unknown): boolean {
+  const name = error instanceof DOMException || error instanceof Error ? error.name : '';
+  return name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError';
+}
+
 function labelOf(stream: MediaStream): string {
   return stream.getVideoTracks()[0]?.label ?? '';
 }
@@ -119,7 +133,7 @@ function labelOf(stream: MediaStream): string {
 function failureOf(error: unknown): CameraFailure {
   const name = error instanceof DOMException || error instanceof Error ? error.name : '';
   if (name === 'NotAllowedError' || name === 'SecurityError') return 'denied';
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'notFound';
+  if (name === 'NotFoundError' || isConstraintFailure(error)) return 'notFound';
   if (name === 'NotReadableError' || name === 'AbortError') return 'busy';
   return 'other';
 }

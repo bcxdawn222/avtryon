@@ -7,12 +7,6 @@ import type { EffectUniforms } from '../beauty/beauty';
 export { NV12_BYTES } from './nv12';
 import { createGpuNv12, type GpuNv12, type GpuNv12Options } from './nv12-gpu';
 
-// The only place pixels are changed (avtryon-code layering). 2D compositing handles cards, crop and camera draw; when
-// beauty is on, a single WebGL2 context uploads the 2D canvas once, runs the beauty shader into an FBO, packs NV12
-// directly from that FBO, and blits the same filtered RGBA result back to the preview canvas only when visible.
-// While the preview is hidden with beauty on, 2D drawing goes to an offscreen stage canvas so the hidden preview keeps
-// a filtered frame, and visibility/resize listeners blit the latest filtered FBO before the first paint after showing.
-
 export type Picture = HTMLVideoElement | HTMLCanvasElement | ImageBitmap;
 
 export type Source =
@@ -62,13 +56,10 @@ export function createCompositor(
 ): Compositor {
   canvas.width = FRAME.width;
   canvas.height = FRAME.height;
-  // GPU-backed, so no willReadFrequently. Video draws stay on the GPU and the GPU readout copies the canvas texture.
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('2D canvas is not available');
   const ctx: CanvasRenderingContext2D = context;
 
-  let stageCanvas: HTMLCanvasElement | null = null;
-  let stageCtx: CanvasRenderingContext2D | null = null;
   let gpu: GpuNv12 | null | undefined;
   let effectStatus: EffectStatus = 'ok';
   const statusListeners = new Set<(status: EffectStatus) => void>();
@@ -92,18 +83,6 @@ export function createCompositor(
     if (!cancelIdle) return;
     cancelIdle();
     cancelIdle = null;
-  }
-
-  function getStage(): { readonly canvas: HTMLCanvasElement; readonly ctx: CanvasRenderingContext2D } {
-    if (stageCanvas && stageCtx) return { canvas: stageCanvas, ctx: stageCtx };
-    const offscreen = document.createElement('canvas');
-    offscreen.width = FRAME.width;
-    offscreen.height = FRAME.height;
-    const offCtx = offscreen.getContext('2d', { alpha: false });
-    if (!offCtx) return { canvas, ctx };
-    stageCanvas = offscreen;
-    stageCtx = offCtx;
-    return { canvas: offscreen, ctx: offCtx };
   }
 
   function ensureGpu(): GpuNv12 | null {
@@ -191,42 +170,34 @@ export function createCompositor(
     });
   }
 
-  function compose2d(targetCtx: CanvasRenderingContext2D): FrameInfo {
-    seq += 1;
-    targetCtx.save();
-    const drawn = drawSource(targetCtx, source, seq);
-    targetCtx.restore();
+  function pictureReady(): boolean {
+    if (source.kind === 'card') return false;
+    const size = pictureSize(source.picture);
+    return size.width > 0 && size.height > 0;
+  }
+
+  function compose2d(): FrameInfo {
+    hasUnshownFiltered = false;
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const drawn = drawSource(ctx, source, ++seq);
+    ctx.restore();
     return { seq, drawn };
   }
 
-  function applyPreviewEffect(activeEffect: EffectUniforms): void {
-    const pipeline = ensureGpu();
-    if (!pipeline || pipeline.isContextLost()) {
-      setEffectStatus('unavailable');
-      return;
-    }
-    const filtered = pipeline.renderEffect(canvas, activeEffect);
-    if (filtered) {
-      ctx.drawImage(filtered, 0, 0);
-      previewDirty = false;
-      hasUnshownFiltered = false;
-    } else if (pipeline.isContextLost()) {
-      hasUnshownFiltered = false;
-      setEffectStatus('unavailable');
-    } else {
-      hadNonLostFailure = true;
-      setEffectStatus('unavailable');
-    }
-  }
-
   function renderFrame(): FrameInfo {
-    const info = compose2d(ctx);
-    if (effect && (info.drawn === 'camera' || info.drawn === 'result')) {
-      applyPreviewEffect(effect);
-    } else {
-      hasUnshownFiltered = false;
+    if (source.kind !== 'card' && pictureReady() && (options.readout !== 'cpu' || effect)) {
+      const rendered = ensureGpu()?.renderEffect(source.picture, effect);
+      if (rendered) {
+        ctx.drawImage(rendered, 0, 0);
+        previewDirty = false;
+        hasUnshownFiltered = false;
+        return { seq: ++seq, drawn: source.kind };
+      }
+      setEffectStatus('unavailable');
     }
-    return info;
+    return compose2d();
   }
 
   return {
@@ -252,51 +223,27 @@ export function createCompositor(
     },
     renderFrame,
     readFrame(out) {
-      const wantEffect = willApplyEffect(source, effect);
-      // A layout read; only the filtered path needs it (beauty off never uses visible).
-      const visible = wantEffect ? isPreviewVisible(canvas) : true;
       const pipeline = options.readout !== 'cpu' ? ensureGpu() : null;
-      const canFilterOnGpu = Boolean(wantEffect && pipeline && pipeline.hasNv12 && pipeline.hasEffect && !pipeline.isContextLost());
-      // Keep the hidden preview canvas holding its last filtered frame by composing into an offscreen stage canvas.
-      const useStage = canFilterOnGpu && !visible;
-      const target = useStage ? getStage() : { canvas, ctx };
-      const info = compose2d(target.ctx);
-      const activeEffect = effect && (info.drawn === 'camera' || info.drawn === 'result') ? effect : null;
-
-      if (options.readout !== 'cpu') {
-        if (pipeline && pipeline.hasNv12 && !pipeline.isContextLost()) {
-          const needPreview = activeEffect !== null && (visible || previewDirty);
-          const result = pipeline.convert(target.canvas, out, activeEffect, needPreview);
-          if (result.ok) {
-            if (result.previewCanvas) {
-              ctx.drawImage(result.previewCanvas, 0, 0);
-              previewDirty = false;
-              hasUnshownFiltered = false;
-            } else if (result.effectApplied) {
-              hasUnshownFiltered = true;
-            } else {
-              hasUnshownFiltered = false;
-            }
-            return { ...info, readout: 'gpu' };
+      let info: FrameInfo | undefined;
+      if (pipeline && !pipeline.isContextLost() && pipeline.hasNv12 && pipeline.hasEffect) {
+        const picture = source.kind !== 'card' && pictureReady() ? source.picture : null;
+        if (!picture) info = compose2d();
+        const active = picture ? effect : null;
+        const show = picture !== null && (!active || previewDirty || isPreviewVisible(canvas));
+        const result = pipeline.convert(picture ?? canvas, out, active, show);
+        if (result.ok) {
+          if (result.previewCanvas) {
+            ctx.drawImage(result.previewCanvas, 0, 0);
+            previewDirty = false;
           }
-          if (pipeline.isContextLost()) {
-            hasUnshownFiltered = false;
-            setEffectStatus('unavailable');
-          } else {
-            dropGpu();
-          }
-        } else if (pipeline && !pipeline.isContextLost() && !pipeline.hasNv12) {
-          dropGpu();
-        } else if (pipeline?.isContextLost()) {
-          hasUnshownFiltered = false;
-          setEffectStatus('unavailable');
+          hasUnshownFiltered = result.effectApplied && !show;
+          if (info) return { ...info, readout: 'gpu' };
+          return { seq: ++seq, drawn: source.kind === 'card' ? source.card : source.kind, readout: 'gpu' };
         }
-      } else if (activeEffect) {
-        applyPreviewEffect(activeEffect);
+        if (!pipeline.isContextLost()) dropGpu();
       }
-
-      if (target.canvas !== canvas) ctx.drawImage(target.canvas, 0, 0);
-      const image = target.ctx.getImageData(0, 0, FRAME.width, FRAME.height);
+      info ??= options.readout === 'cpu' ? renderFrame() : compose2d();
+      const image = ctx.getImageData(0, 0, FRAME.width, FRAME.height);
       rgbaToNv12(image.data, FRAME.width, FRAME.height, out);
       return { ...info, readout: 'cpu' };
     },
@@ -309,21 +256,9 @@ export function createCompositor(
       }
       if (gpu) gpu.dispose();
       gpu = null;
-      if (stageCanvas) {
-        stageCanvas.width = 0;
-        stageCanvas.height = 0;
-        stageCanvas = null;
-        stageCtx = null;
-      }
       statusListeners.clear();
     },
   };
-}
-
-function willApplyEffect(source: Source, currentEffect: EffectUniforms | null): boolean {
-  if (!currentEffect || source.kind === 'card') return false;
-  const size = pictureSize(source.picture);
-  return size.width > 0 && size.height > 0;
 }
 
 function isPreviewVisible(canvas: HTMLCanvasElement): boolean {

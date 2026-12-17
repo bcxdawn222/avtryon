@@ -69,6 +69,47 @@ const at = (canvas: HTMLCanvasElement, x: number, y: number) => [...canvas.getCo
 const nextPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
 describe('compositor', () => {
+  it('uploads the native video, rebuilding mip levels on size changes and preserving NV12 preview parity', async () => {
+    const video = document.createElement('video');
+    video.muted = true;
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    const storage = vi.spyOn(WebGL2RenderingContext.prototype, 'texStorage2D');
+    const upload = vi.spyOn(WebGL2RenderingContext.prototype, 'texSubImage2D');
+    const mip = vi.spyOn(WebGL2RenderingContext.prototype, 'generateMipmap');
+    const actual = new Uint8Array(NV12_BYTES);
+    const expected = new Uint8Array(NV12_BYTES);
+    try {
+      comp.setSource({ kind: 'camera', picture: video });
+      for (const [width, height] of [[1920, 1080], [640, 360]] as const) {
+        const source = solid('#dd5500', width, height);
+        const stream = source.captureStream(30);
+        video.srcObject = stream;
+        try {
+          await video.play();
+          for (const effect of [null, MONO]) {
+            comp.setEffect(effect);
+            expect(comp.readFrame(actual).readout).toBe('gpu');
+            expect(upload.mock.calls.at(-1)?.at(-1)).toBe(video);
+            const image = comp.canvas.getContext('2d')!.getImageData(0, 0, FRAME.width, FRAME.height);
+            rgbaToNv12(image.data, FRAME.width, FRAME.height, expected);
+            expect(differing(actual, expected)).toBe(0);
+          }
+        } finally {
+          stream.getTracks().forEach(track => track.stop());
+          video.srcObject = null;
+        }
+      }
+      expect(storage.mock.calls.map(call => [call[1], call[3], call[4]])).toContainEqual([11, 1920, 1080]);
+      expect(storage.mock.calls.map(call => [call[1], call[3], call[4]])).toContainEqual([1, 640, 360]);
+      expect(mip).toHaveBeenCalledTimes(2);
+    } finally {
+      comp.dispose();
+      mip.mockRestore();
+      upload.mockRestore();
+      storage.mockRestore();
+    }
+  });
+
   it('draws the whole frame without overlaying anything', () => {
     expect(at(run(inputs['camera white']!).comp.canvas, 640, 400)).toEqual([255, 255, 255, 255]);
     expect(at(run(inputs['camera white']!).comp.canvas, FRAME.width - 40, 40)).toEqual([255, 255, 255, 255]);
@@ -81,7 +122,7 @@ describe('compositor', () => {
     expect(run(inputs['result dark']!).info.drawn).toBe('result');
   });
 
-  it.each(['card test', 'camera 4:3 noise', 'result portrait noise'])('GPU and CPU readout give equal NV12 on %s', (name) => {
+  it.each(['card test', 'camera white', 'camera 4:3 noise', 'result portrait noise'])('keeps GPU and CPU NV12 equal to their own preview on %s', (name) => {
     const gpu = createCompositor(undefined, { idleWarmup: false });
     const cpu = createCompositor(undefined, { readout: 'cpu' });
     try {
@@ -91,7 +132,18 @@ describe('compositor', () => {
       const b = new Uint8Array(NV12_BYTES);
       expect(gpu.readFrame(a).readout).toBe('gpu');
       expect(cpu.readFrame(b).readout).toBe('cpu');
-      expect(differing(a, b)).toBe(0);
+      const preview = new Uint8Array(NV12_BYTES);
+      for (const [compositor, output] of [[gpu, a], [cpu, b]] as const) {
+        const pixels = compositor.canvas.getContext('2d')!.getImageData(0, 0, FRAME.width, FRAME.height);
+        rgbaToNv12(pixels.data, FRAME.width, FRAME.height, preview);
+        expect(differing(preview, output)).toBe(0);
+      }
+      if (name === 'card test' || name === 'camera white') expect(differing(a, b)).toBe(0);
+      else {
+        let difference = 0;
+        for (let index = 0; index < a.length; index++) difference += Math.abs(a[index]! - b[index]!);
+        expect(difference / a.length).toBeLessThan(12);
+      }
     } finally {
       gpu.dispose();
       cpu.dispose();
