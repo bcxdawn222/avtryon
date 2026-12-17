@@ -1,17 +1,15 @@
 import { computed, ref, shallowRef, watch, type ComputedRef } from 'vue';
 import { camera as appCamera, type Camera } from '../camera/camera';
 import { cameraVideo as appCameraVideo } from '../camera/feed';
-import { consent as appConsent, type Consent, type Grant } from '../consent/consent';
 import { api as appApi, messageOf, type Api } from './api';
 import { createFreshness } from './freshness';
 import { openXmaxLink, type OpenLink, type XmaxLink } from './link';
 import { sameTicket, type Look } from './look';
 import { createStatsCollector, EMPTY_STATS, sameStats, STATS_REFRESH_MS, type TryonStats } from './stats';
 
-// The try-on session: the only owner of its state. Starting needs a valid consent grant and an open camera; revoking
-// consent, closing the camera or the session failing ends it. Before the first result frame the output shows the
-// connecting card; fresh says whether result frames still arrive (freshness.ts). A look is a garment or a character
-// picture (look.ts).
+// The try-on session: the only owner of its state. Starting needs an open camera; closing the camera or the session
+// failing ends it. Before the first result frame the output shows the connecting card; fresh says whether result
+// frames still arrive (freshness.ts). A look is a garment or a character picture (look.ts).
 
 export type TryonStatus =
   | { readonly kind: 'off' }
@@ -24,15 +22,14 @@ export interface Tryon {
   readonly stats: ComputedRef<TryonStats>;
   /** Plays the result track; the output draws it while status is on and fresh. */
   readonly resultVideo: HTMLVideoElement;
-  start(grant: Grant, look: Look): Promise<void>;
-  /** In the same session when the ticket allows it (sameTicket); otherwise a new session with the same grant. */
+  start(look: Look): Promise<void>;
+  /** In the same session when the ticket allows it (sameTicket); otherwise a new session for the same look. */
   change(look: Look): Promise<void>;
   stop(): void;
 }
 
 export type TryonDeps = {
   readonly api: Pick<Api, 'ticket'>;
-  readonly consent: Consent;
   readonly camera: Pick<Camera, 'status'>;
   readonly cameraVideo: HTMLVideoElement;
   readonly openLink: OpenLink;
@@ -61,7 +58,7 @@ function interval(ms: number, fn: () => void): () => void {
 }
 
 export function createTryon(deps: TryonDeps): Tryon {
-  const { api, consent, camera, cameraVideo, openLink, now = () => performance.now(), watchFrames = videoFrames, every = interval } = deps;
+  const { api, camera, cameraVideo, openLink, now = () => performance.now(), watchFrames = videoFrames, every = interval } = deps;
   const status = shallowRef<TryonStatus>({ kind: 'off' });
   const stats = shallowRef<TryonStats>(EMPTY_STATS);
   const collector = createStatsCollector();
@@ -71,7 +68,6 @@ export function createTryon(deps: TryonDeps): Tryon {
   let attempt = 0;
   let lastStatsAt = -Infinity;
   let link: XmaxLink | null = null;
-  let grantInUse: Grant | null = null;
   let unwatch: Array<() => void> = [];
 
   function release(): void {
@@ -130,11 +126,9 @@ export function createTryon(deps: TryonDeps): Tryon {
     );
   }
 
-  async function start(grant: Grant, look: Look): Promise<void> {
-    if (!consent.isValid(grant)) throw new Error('try-on needs current consent');
+  async function start(look: Look): Promise<void> {
     if (camera.status.value.kind !== 'on') throw new Error('try-on needs the camera on');
     release();
-    grantInUse = grant;
     const mine = attempt;
     const current = () => mine === attempt;
     status.value = { kind: 'starting', look };
@@ -166,7 +160,7 @@ export function createTryon(deps: TryonDeps): Tryon {
     const current = status.value;
     if (current.kind !== 'on' || !link) return;
     if (!sameTicket(current.look, look)) {
-      if (grantInUse) await start(grantInUse, look);
+      await start(look);
       return;
     }
     const mine = attempt;
@@ -179,7 +173,6 @@ export function createTryon(deps: TryonDeps): Tryon {
     }
   }
 
-  consent.onRevoke(stop);
   watch(camera.status, (s) => {
     if (s.kind !== 'on') stop();
   }, { flush: 'sync' });
@@ -189,8 +182,8 @@ export function createTryon(deps: TryonDeps): Tryon {
 
 const ORIGINAL_ON_DROP = 'avtryon.showOriginalOnDrop';
 
-/** Plan decision 4: when try-on frames stop, show the labeled camera picture only if the user agreed to it beforehand. */
+/** Plan decision 4: when try-on frames stop, show the camera picture only if the user agreed to it beforehand. */
 export const showOriginalOnDrop = ref(localStorage.getItem(ORIGINAL_ON_DROP) === '1');
 watch(showOriginalOnDrop, (v) => localStorage.setItem(ORIGINAL_ON_DROP, v ? '1' : '0'));
 
-export const tryon = createTryon({ api: appApi, consent: appConsent, camera: appCamera, cameraVideo: appCameraVideo, openLink: openXmaxLink });
+export const tryon = createTryon({ api: appApi, camera: appCamera, cameraVideo: appCameraVideo, openLink: openXmaxLink });

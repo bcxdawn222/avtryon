@@ -1,6 +1,5 @@
 import type { CameraFailure } from '../camera/camera';
 import type { Readout } from '../compositor/compositor';
-import type { ConsentState } from '../consent/consent';
 import type { Look } from '../tryon/look';
 
 // Pure pre-live checks: turn a snapshot of the app's raw state into one row per check so PreliveCheck.vue only
@@ -9,7 +8,7 @@ import type { Look } from '../tryon/look';
 export const HEALTH_TIMEOUT_MS = 2_000;
 export const LOW_BALANCE_MS = 10 * 60_000;
 
-export type CheckId = 'consent' | 'camera' | 'service' | 'account' | 'vcam' | 'look';
+export type CheckId = 'camera' | 'service' | 'account' | 'vcam' | 'look';
 export type CheckLevel = 'ok' | 'warn' | 'bad' | 'skip';
 
 export type CheckResult = {
@@ -20,7 +19,6 @@ export type CheckResult = {
 };
 
 export const CHECK_TITLES: Record<CheckId, string> = {
-  consent: '同意',
   camera: '摄像头',
   service: 'avtryon 服务',
   account: '登录和时长',
@@ -52,7 +50,6 @@ export type VcamSnapshot = {
 };
 
 export type PreliveSnapshot = {
-  readonly consent: ConsentState;
   readonly camera: CameraSnapshot;
   readonly service: ServiceSnapshot;
   readonly account: AccountSnapshot;
@@ -65,34 +62,6 @@ export type Summary = {
   readonly level: CheckLevel;
   readonly text: string;
 };
-
-export function checkConsent(state: ConsentState): CheckResult {
-  if (state.kind === 'granted') {
-    return { id: 'consent', level: 'ok', text: `已同意协议（版本 ${state.record.version}）` };
-  }
-  if (state.why === 'version') {
-    return {
-      id: 'consent',
-      level: 'bad',
-      text: '协议已更新，需要重新同意',
-      fix: '去「画面」页阅读新版协议并同意。',
-    };
-  }
-  if (state.why === 'revoked') {
-    return {
-      id: 'consent',
-      level: 'bad',
-      text: '已撤回同意',
-      fix: '去「画面」页重新同意后才能打开摄像头。',
-    };
-  }
-  return {
-    id: 'consent',
-    level: 'bad',
-    text: '还没同意协议',
-    fix: '去「画面」页阅读并同意协议后才能使用。',
-  };
-}
 
 export function checkCamera(status: CameraSnapshot): CheckResult {
   switch (status.kind) {
@@ -267,7 +236,6 @@ export function checkLook(chosen: Pick<Look, 'name'> | null): CheckResult {
 
 export function evaluateChecks(snapshot: PreliveSnapshot): CheckResult[] {
   return [
-    checkConsent(snapshot.consent),
     checkCamera(snapshot.camera),
     checkService(snapshot.service),
     checkAccount(snapshot.account),

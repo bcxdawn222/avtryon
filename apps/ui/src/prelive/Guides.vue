@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Step-by-step guides for picking avtryon Camera in common streaming / meeting apps.
 // Keep wording plain and avoid guessing exact menu labels when an app changes them often.
-// TODO(lead): 竖屏版本上线后，在下面三条指引的分辨率步骤里补充「竖屏选 720×1280」。
+// Resolution steps follow the output orientation chosen in 设置 (orientation.ts).
 
 type Guide = {
   readonly id: string;
@@ -20,7 +20,7 @@ const GUIDES: readonly Guide[] = [
       '先打开 avtryon 桌面版，打开摄像头并开始实时生成，确认画面正常。',
       '打开 OBS，在「来源」里点「+」，选择「视频采集设备」，新建并确定。',
       '在设备列表里选「avtryon Camera」。',
-      '分辨率横屏选 1280×720（帧率保持 30 或默认），点确定。',
+      '分辨率选 1280×720（横屏）或 720×1280（竖屏，在 avtryon「设置」里先切到竖屏），帧率保持 30 或默认，点确定。',
       '回到预览画面，把画面拖拉铺满画布即可。下次开播先开 avtryon，再开 OBS。',
     ],
     tip: '画面和声音对不上时，在「高级音频属性」里给麦克风加同步偏移（先试 200ms），再按实际延迟微调。',
@@ -33,7 +33,7 @@ const GUIDES: readonly Guide[] = [
       '先打开 avtryon 桌面版，打开摄像头并开始实时生成，确认画面正常。',
       '打开抖音直播伴侣，在直播画面编辑区添加摄像头素材。',
       '在视频或摄像头设置里，把设备选成「avtryon Camera」。',
-      '分辨率横屏选 1280×720，调整画面大小和位置。',
+      '抖音直播是竖屏的：先在 avtryon「设置」里切到竖屏，这里分辨率选 720×1280，再调整画面大小和位置。',
       '如果列表里看不到「avtryon Camera」，先确认 avtryon 桌面版开着，再重启抖音直播伴侣。',
     ],
   },
@@ -45,7 +45,7 @@ const GUIDES: readonly Guide[] = [
       '先打开 avtryon 桌面版，打开摄像头并开始实时生成，确认画面正常。',
       '打开腾讯会议，进入视频或摄像头设置（入会后也可以点「开启视频」旁的小箭头）。',
       '在摄像头列表里选「avtryon Camera」。',
-      '如果设置里有分辨率选项，横屏选 1280×720；没有就保持默认。',
+      '会议用横屏：如果设置里有分辨率选项，选 1280×720；没有就保持默认。',
       '在预览里确认画面正常后开启视频；若本地看着左右反了，在视频设置里关闭镜像预览（对方看到的是正常方向）。',
     ],
   },

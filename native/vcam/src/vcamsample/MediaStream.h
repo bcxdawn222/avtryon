@@ -53,6 +53,9 @@ private:
 	winrt::slim_mutex  _lock;
 	MF_STREAM_STATE _state;
 	RingFeed _feed;
+	// The frame size of the type the app picked (Start), or of the first one offered.
+	uint32_t _width = avtryon::ring::kWidth;
+	uint32_t _height = avtryon::ring::kHeight;
 	std::mutex _requestLock;
 	GUID _format;
 	wil::com_ptr_nothrow<IMFStreamDescriptor> _descriptor;

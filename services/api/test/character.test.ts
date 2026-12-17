@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createAccount } from '../src/accounts.ts';
 import { buildApp } from '../src/app.ts';
-import { sha256Hex, STATEMENT_TEXT, STATEMENT_VERSION } from '../src/character.ts';
+import { sha256Hex } from '../src/character.ts';
 import { loadConfig } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { cosAuthorization } from '../src/xmax.ts';
 
-// Plan PR5d U1/U2: a picture is confirmed on its own before upload, the confirmation is kept, and a character ticket
-// relays only its own picture. Xmax and COS are faked; nothing here costs points.
+// Plan PR5d U1/U2: the picture record is kept and a character ticket relays only its own picture. Xmax and COS are
+// faked; nothing here costs points.
 
 const PERMANENT = 'uk-permanent-test-key';
 const GARMENT = 'https://cdn.example/g1.jpg';
@@ -42,7 +42,7 @@ function setup(options: { cosDown?: boolean } = {}) {
   }) as typeof fetch;
   const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
   const account = createAccount(db, 'owner', 3_600_000, now);
-  const rows = () => db.prepare('SELECT account_id, image_sha256, statement_version, confirmed_at, url, uploaded_at, removed_at FROM character_image').all();
+  const rows = () => db.prepare('SELECT account_id, image_sha256, created_at, url, uploaded_at, removed_at FROM character_image').all();
   return { app, db, calls, account, rows, tick: (ms: number) => (now += ms) };
 }
 
@@ -51,8 +51,8 @@ async function signIn(app: ReturnType<typeof buildApp>, code: string) {
   return `Bearer ${res.json().token}`;
 }
 
-const upload = (app: ReturnType<typeof buildApp>, auth: string, body: Buffer, statement = STATEMENT_VERSION, type = 'image/png') =>
-  app.inject({ method: 'POST', url: `/api/characters?statement=${encodeURIComponent(statement)}`, headers: { authorization: auth, 'content-type': type }, payload: body });
+const upload = (app: ReturnType<typeof buildApp>, auth: string, body: Buffer, type = 'image/png') =>
+  app.inject({ method: 'POST', url: '/api/characters', headers: { authorization: auth, 'content-type': type }, payload: body });
 
 const ticket = async (app: ReturnType<typeof buildApp>, auth: string, body?: object) =>
   app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth, 'content-type': 'application/json' }, payload: body ? JSON.stringify(body) : '' });
@@ -61,19 +61,9 @@ const relay = (app: ReturnType<typeof buildApp>, t: string, ref: string) =>
   app.inject({ method: 'POST', url: '/api/rt/client-event/relay', headers: { 'x-api-key': t, 'content-type': 'application/json' },
     payload: JSON.stringify({ sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: ref } } }) });
 
-test('the statement comes with a version that follows its text', async () => {
-  const { app } = setup();
-  const res = await app.inject({ method: 'GET', url: '/api/characters/statement' });
-  assert.deepEqual(res.json(), { version: STATEMENT_VERSION, text: STATEMENT_TEXT });
-  assert.equal(STATEMENT_VERSION, `c1-${sha256Hex(STATEMENT_TEXT).slice(0, 12)}`);
-  assert.match(STATEMENT_TEXT, /本人/);
-});
-
-test('no upload without confirming the current statement, signed in', async () => {
-  const { app, account, calls, rows } = setup();
+test('no upload without signing in', async () => {
+  const { app, calls, rows } = setup();
   assert.equal((await upload(app, 'Bearer nobody', PNG)).statusCode, 401);
-  const auth = await signIn(app, account.inviteCode);
-  for (const statement of ['', 'c1-000000000000']) assert.equal((await upload(app, auth, PNG, statement)).statusCode, 409);
   assert.equal(calls.length, 0, 'nothing reaches Xmax');
   assert.deepEqual(rows(), [], 'and nothing is recorded');
 });
@@ -82,12 +72,12 @@ test('only JPG, PNG and WebP whose header matches the type', async () => {
   const { app, account, calls } = setup();
   const auth = await signIn(app, account.inviteCode);
   assert.equal((await upload(app, auth, Buffer.from('<svg>not an image</svg>'))).statusCode, 415);
-  assert.equal((await upload(app, auth, PNG, STATEMENT_VERSION, 'image/jpeg')).statusCode, 415);
+  assert.equal((await upload(app, auth, PNG, 'image/jpeg')).statusCode, 415);
   assert.equal((await upload(app, auth, Buffer.alloc(6 * 1024 * 1024, 0x89))).statusCode, 413);
   assert.equal(calls.length, 0);
 });
 
-test('upload: confirmation recorded first, picture to COS as sent, then listed', async () => {
+test('upload: picture recorded first, sent to COS as is, then listed', async () => {
   const { app, account, calls, rows, tick } = setup();
   const auth = await signIn(app, account.inviteCode);
   const res = await upload(app, auth, PNG);
@@ -100,16 +90,15 @@ test('upload: confirmation recorded first, picture to COS as sent, then listed',
   assert.deepEqual(Buffer.from(put.body as Uint8Array), PNG);
   assert.equal(put.headers['x-cos-security-token'], 'STS-TOKEN');
   assert.match(put.headers.Authorization!, /^q-sign-algorithm=sha1&q-ak=AKID&q-sign-time=\d+;\d+&q-key-time=\d+;\d+&q-header-list=host&q-url-param-list=&q-signature=[0-9a-f]{40}$/);
-  const [row] = rows() as { image_sha256: string; statement_version: string; confirmed_at: number; uploaded_at: number }[];
+  const [row] = rows() as { image_sha256: string; created_at: number; uploaded_at: number }[];
   assert.equal(row!.image_sha256, sha256Hex(PNG));
-  assert.equal(row!.statement_version, STATEMENT_VERSION);
-  assert.ok(row!.confirmed_at <= row!.uploaded_at);
+  assert.ok(row!.created_at <= row!.uploaded_at);
   tick(1000);
   const list = await app.inject({ method: 'GET', url: '/api/characters', headers: { authorization: auth } });
   assert.deepEqual(list.json().map((c: { id: number; url: string }) => [c.id, c.url]), [[id, url]]);
 });
 
-test('a failed upload keeps the confirmation but lists nothing', async () => {
+test('a failed upload keeps the record but lists nothing', async () => {
   const { app, account, rows } = setup({ cosDown: true });
   const auth = await signIn(app, account.inviteCode);
   assert.equal((await upload(app, auth, PNG)).statusCode, 502);

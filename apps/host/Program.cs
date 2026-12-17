@@ -13,7 +13,7 @@ static class Program
         using var log = new DiagLog(options.LogDir ?? DiagLog.DefaultDir);
         log.Write(new Start(HostVersion, Environment.OSVersion.Version.ToString()));
         // UI-thread exceptions also go to UnhandledException, so every crash leaves a summary line instead of a WinForms
-        // continue/quit dialog. The summary stays on this machine; sending one needs its own consent (plan rule 11).
+        // continue/quit dialog. The summary stays on this machine (plan rule 11).
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {

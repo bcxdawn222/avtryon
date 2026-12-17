@@ -181,8 +181,36 @@ static void NoTornFramesUnderConcurrency() {
   CHECK(torn == 0);
 }
 
+static void PortraitRingIsReadWithItsWidth() {
+  Ring r;
+  Writer writer(r.base(), 42, true);
+  Reader reader(r.base());
+  CHECK(reader.LayoutMatches());
+  CHECK(reader.width() == kHeight);
+  const auto frame = Filled(7);
+  writer.Write(1, T0, frame.data());
+  CHECK(reader.Next(T0 + 1000) == Read::Fresh);
+  CHECK(Uniform(reader.frame(), 7));
+}
+
+static void OtherSizesAndVersionOneDoNotMatch() {
+  CHECK(SizeOk(kWidth, kHeight) && SizeOk(kHeight, kWidth));
+  CHECK(!SizeOk(kWidth, kWidth) && !SizeOk(1920, 1080));
+  Ring r;
+  Writer writer(r.base(), 42);
+  Reader reader(r.base());
+  CHECK(reader.width() == kWidth);
+  Store<uint32_t>(r.base(), kOffWidth, 1920);
+  CHECK(!reader.LayoutMatches());
+  Store<uint32_t>(r.base(), kOffWidth, kWidth);
+  Store<uint32_t>(r.base(), kOffVersion, 1);
+  CHECK(!reader.LayoutMatches());
+}
+
 int main() {
   EmptyRingIsBlack();
+  PortraitRingIsReadWithItsWidth();
+  OtherSizesAndVersionOneDoNotMatch();
   FreshFramesRotateThroughThreeSlots();
   RepeatsThenPausesAfterOneSecond();
   PausedWithoutPausedCardIsBlack();

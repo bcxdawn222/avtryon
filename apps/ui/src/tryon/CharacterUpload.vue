@@ -1,28 +1,15 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
-import { api, ApiError, messageOf, type Character, type Statement } from './api';
-
-// Compliance section 6: every picture is confirmed on its own before upload. Picking another file clears the tick; the
-// upload carries the statement version that was shown, and services/api records the confirmation before uploading.
+import { onUnmounted, ref } from 'vue';
+import { api, messageOf, type Character } from './api';
 
 const emit = defineEmits<{ close: []; uploaded: [character: Character] }>();
 const MAX_BYTES = 5 * 1024 * 1024;
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
-const statement = ref<Statement | null>(null);
 const file = ref<File | null>(null);
 const preview = ref('');
-const confirmed = ref(false);
 const busy = ref(false);
 const problem = ref('');
-
-async function loadStatement(): Promise<void> {
-  try {
-    statement.value = await api.statement();
-  } catch (error) {
-    problem.value = messageOf(error);
-  }
-}
 
 function clearPreview(): void {
   if (preview.value) URL.revokeObjectURL(preview.value);
@@ -31,7 +18,6 @@ function clearPreview(): void {
 
 function pick(event: Event): void {
   const picked = (event.target as HTMLInputElement).files?.[0] ?? null;
-  confirmed.value = false;
   problem.value = '';
   file.value = null;
   clearPreview();
@@ -49,25 +35,20 @@ function pick(event: Event): void {
 }
 
 async function upload(): Promise<void> {
-  if (!file.value || !confirmed.value || !statement.value || busy.value) return;
+  if (!file.value || busy.value) return;
   busy.value = true;
   problem.value = '';
   try {
-    const character = await api.uploadCharacter(file.value, statement.value.version);
+    const character = await api.uploadCharacter(file.value);
     emit('uploaded', character);
     emit('close');
   } catch (error) {
     problem.value = messageOf(error);
-    if (error instanceof ApiError && error.code === 'STATEMENT_CHANGED') {
-      confirmed.value = false;
-      await loadStatement();
-    }
   } finally {
     busy.value = false;
   }
 }
 
-onMounted(loadStatement);
 onUnmounted(clearPreview);
 </script>
 
@@ -85,7 +66,7 @@ onUnmounted(clearPreview);
           </span>
           <h2 id="upload-title">上传人物图</h2>
         </div>
-        <p class="muted">上传后可以把摄像头里的你实时换成图里的人，画面会一直带「AI 合成」标识。每张图都要单独确认。</p>
+        <p class="muted">上传后可以把摄像头里的你实时换成图里的人。</p>
       </div>
       <div class="upload-body">
         <label class="file">
@@ -102,26 +83,12 @@ onUnmounted(clearPreview);
         <div v-if="preview" class="picked-wrap">
           <img class="picked" :src="preview" alt="选中的人物图" />
         </div>
-        <label v-if="file && statement" class="confirm" :class="{ checked: confirmed }">
-          <span class="confirm-head" aria-hidden="true">
-            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2 4 5v6c0 5.5 3.5 9.8 8 11 4.5-1.2 8-5.5 8-11V5l-8-3Z" />
-              <path d="M12 8v4" />
-              <path d="M12 16h.01" />
-            </svg>
-            <span>上传前请仔细阅读并确认</span>
-          </span>
-          <span class="confirm-row">
-            <input v-model="confirmed" type="checkbox" />
-            <span>{{ statement.text }}</span>
-          </span>
-        </label>
         <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
       </div>
       <div class="actions">
         <button class="secondary" type="button" @click="emit('close')">取消</button>
-        <button class="primary" type="button" :disabled="!file || !confirmed || !statement || busy" @click="upload">
-          {{ busy ? '正在上传…' : '确认并上传' }}
+        <button class="primary" type="button" :disabled="!file || busy" @click="upload">
+          {{ busy ? '正在上传…' : '上传' }}
         </button>
       </div>
     </section>

@@ -3,8 +3,7 @@ import type { Source } from '../compositor/compositor';
 import type { TryonStatus } from '../tryon/tryon';
 import type { Camera, CameraStatus } from './camera';
 
-// The output follows the camera and try-on status here, outside any component: revoking consent unmounts the
-// preview, and the person must leave the output at that moment whichever tab is open.
+// The output follows the camera and try-on status here, outside any component, whichever tab is open.
 
 /** Plays the open camera; the output and the try-on upload both read it. */
 export const cameraVideo = createVideo();

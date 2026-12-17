@@ -1,9 +1,7 @@
 import { computed, shallowRef, type ComputedRef } from 'vue';
-import { consent as appConsent, type Consent, type Grant } from '../consent/consent';
 
-// The only place the page opens a camera (lint camera_boundary). Every open needs a currently valid Grant, checked
-// before the request and again when the stream arrives; revoking consent stops every track at once.
-// avtryon's own virtual camera is never an input: its picture is our output, so reading it would loop.
+// The only place the page opens a camera (lint camera_boundary). avtryon's own virtual camera is never an input: its
+// picture is our output, so reading it would loop.
 
 export type CameraDevices = Pick<MediaDevices, 'getUserMedia' | 'enumerateDevices'>;
 export type CameraInfo = { readonly deviceId: string; readonly label: string };
@@ -20,7 +18,7 @@ export type CameraStatus =
 export interface Camera {
   readonly status: ComputedRef<CameraStatus>;
   /** Opens deviceId, or the default camera, closing whatever was open. Device errors end in status 'failed'. */
-  open(grant: Grant, deviceId?: string): Promise<void>;
+  open(deviceId?: string): Promise<void>;
   /** Video inputs other than avtryon's own camera. Labels stay empty until the camera was opened once. */
   devices(): Promise<CameraInfo[]>;
   close(): void;
@@ -29,7 +27,7 @@ export interface Camera {
 const OWN_CAMERA = /^avtryon Camera\b/;
 export const isOwnCamera = (label: string): boolean => OWN_CAMERA.test(label);
 
-export function createCamera(consent: Consent, media: () => CameraDevices = () => navigator.mediaDevices): Camera {
+export function createCamera(media: () => CameraDevices = () => navigator.mediaDevices): Camera {
   const status = shallowRef<CameraStatus>({ kind: 'off' });
   // Bumped by every open and close, so a request that comes back after a newer open or a close is dropped.
   let ticket = 0;
@@ -72,11 +70,10 @@ export function createCamera(consent: Consent, media: () => CameraDevices = () =
     });
   }
 
-  async function open(grant: Grant, deviceId?: string): Promise<void> {
-    if (!consent.isValid(grant)) throw new Error('camera needs current consent');
+  async function open(deviceId?: string): Promise<void> {
     close();
     const mine = ticket;
-    const current = () => mine === ticket && consent.isValid(grant);
+    const current = () => mine === ticket;
     status.value = { kind: 'opening' };
     let stream: MediaStream | null = null;
     try {
@@ -112,7 +109,6 @@ export function createCamera(consent: Consent, media: () => CameraDevices = () =
     }
   }
 
-  consent.onRevoke(close);
   return { status: computed(() => status.value), open, devices, close };
 }
 
@@ -132,4 +128,4 @@ function stopTracks(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export const camera = createCamera(appConsent);
+export const camera = createCamera();

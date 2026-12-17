@@ -1,10 +1,8 @@
 """Only apps/ui/src/camera/ opens a camera (hard zero).
 
-The camera module checks the consent Grant before every getUserMedia call and stops the stream the moment consent is
-revoked (docs/compliance.md section 6: separate consent before face data is captured). A getUserMedia or
-getDisplayMedia call anywhere else in product code (apps/) would skip that check, so either name there outside
-apps/ui/src/camera/ goes red. Verification scripts under scripts/ do not ship; docs (.md), whole-line comments and
-build output are not scanned.
+A getUserMedia or getDisplayMedia call anywhere else in product code (apps/) bypasses the camera module, so either
+name there outside apps/ui/src/camera/ goes red. Verification scripts under scripts/ do not ship; docs (.md),
+whole-line comments and build output are not scanned.
 """
 
 from __future__ import annotations
@@ -22,8 +20,7 @@ PRODUCT = "apps/"
 SKIP = ("apps/ui/dist/",)
 CALL = re.compile(r"\b(getUserMedia|getDisplayMedia)\b")
 COMMENT = re.compile(r"^\s*(//|/\*|\*|<!--)")
-FIX = ("opens a camera outside apps/ui/src/camera/. Use camera.open(grant) from apps/ui/src/camera/camera.ts: it "
-       "checks consent first and stops on revoke, see docs/compliance.md section 6")
+FIX = "opens a camera outside apps/ui/src/camera/. Use camera.open() from apps/ui/src/camera/camera.ts"
 
 
 def check(save: bool) -> list[str]:

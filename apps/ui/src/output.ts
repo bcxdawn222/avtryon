@@ -1,4 +1,5 @@
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { beauty, toEffectUniforms } from './beauty/beauty';
 import { NV12_BYTES, createCompositor, type FrameInfo, type Readout, type Source } from './compositor/compositor';
 import { postToHost } from './host';
 
@@ -13,6 +14,7 @@ const FRAME_SLOTS = 3;
 const PAUSED_SLOT = 3;
 
 export const compositor = createCompositor();
+watch(beauty, () => compositor.setEffect(toEffectUniforms(beauty)), { deep: true, immediate: true });
 export const readout = ref<Readout | null>(null);
 export const sharedWithHost = ref(false);
 /** What the last frame showed: the camera, a try-on result, or which card. */

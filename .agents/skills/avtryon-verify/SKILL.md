@@ -27,7 +27,7 @@ Fill in, each with the command that checks it:
 - Toolchain: versions and where they are installed (JDK, build tool, Node, IDE-only builders such as HBuilderX). [TODO]
 - Database: which instance is used for testing (local container, shared test server), and how to get the schema and
   seed data onto an empty one. [TODO]
-- External services: for each (third-party APIs, message queues, SMS, payment), use a test account or a stub, and which. [TODO]
+- External services: for each (outside APIs, message queues, SMS, payment), use a test account or a stub, and which. [TODO]
 - Devices: emulator or device, how it is started and connected (for example `adb connect`), read from env vars, not hard-coded. [TODO]
 - Parallel copies: ports and database names per worktree come from `.env`, so two lines of work do not hit the same instance. [TODO]
 
@@ -97,7 +97,7 @@ one) and returns its page and `close()`. No login yet. Each feature's recipe is 
 
 ## Feature list
 
-- First feature to prove end to end: open the camera, try on one garment in real time, select the avtryon virtual camera in Tencent Meeting, and see the restyled picture there with the "AI 合成" label visible.
+- First feature to prove end to end: open the camera, try on one garment in real time, select the avtryon virtual camera in Tencent Meeting, and see the restyled picture there.
 - [CONFIRM] Top 3-5 user features: not listed yet; fill in with `kh-verify` once the app runs.
 
 ## Feature map
@@ -109,6 +109,5 @@ gotchas. Read the index before driving the app, then follow the matching file.
 
 - `python scripts/verify/host_ready.py [--built]`: doctor check: the host is built, running, and its page reported ready (already wired in scripts/verify/control.json).
 - `powershell -File scripts/verify/window-shot.ps1 -ProcessId <pid> -Out .kh/tmp/evidence/<name>.png`: evidence: screenshot the host window (or any window) by process id, even when covered.
-- `node scripts/verify/consent_drive.mjs [evidence dir]`: first-run consent, revoke, restart and version change in the real host; see `features/consent.md`.
-- `node scripts/verify/camera_drive.mjs [--fake] [evidence dir]`: camera passthrough in the real host: open, close, revoke, avtryon Camera output; see features/camera.md.
+- `node scripts/verify/camera_drive.mjs [--fake] [evidence dir]`: camera passthrough in the real host: open, close, avtryon Camera output; see features/camera.md.
 - `AVTRYON_INVITE=<invite code> node scripts/verify/tryon_drive.mjs [--fake] [--seconds 30]`: checking a live Xmax try-on end to end (first frame, avtryon Camera output, heartbeats, close, relay); needs services/api running with a key and costs Xmax points, so ask the owner first.

@@ -11,7 +11,7 @@
 namespace avtryon::ring {
 
 constexpr uint32_t kMagic = 0x52545641;  // "AVTR"
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;  // 2: the header's width and height are 1280x720 or 720x1280 (portrait)
 constexpr uint32_t kWidth = 1280;
 constexpr uint32_t kHeight = 720;
 constexpr uint32_t kFourccNv12 = 0x3231564E;  // "NV12"
@@ -47,6 +47,11 @@ static_assert(kTotalBytes == kHeaderBytes + (kFrameSlots + 1) * kSlotStride);
 
 constexpr uint32_t SlotOffset(uint32_t slot) { return kHeaderBytes + slot * kSlotStride; }
 
+/** Landscape kWidth x kHeight or portrait kHeight x kWidth: the same NV12 byte count, so slots never change. */
+constexpr bool SizeOk(uint32_t width, uint32_t height) {
+  return (width == kWidth && height == kHeight) || (width == kHeight && height == kWidth);
+}
+
 /** True when a is after b, also across the 2^32 wrap. */
 constexpr bool Newer(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) > 0; }
 
@@ -69,7 +74,7 @@ class Reader {
 
   bool LayoutMatches() const {
     return Load<uint32_t>(base_, kOffMagic) == kMagic && Load<uint32_t>(base_, kOffVersion) == kVersion &&
-           Load<uint32_t>(base_, kOffWidth) == kWidth && Load<uint32_t>(base_, kOffHeight) == kHeight &&
+           SizeOk(Load<uint32_t>(base_, kOffWidth), Load<uint32_t>(base_, kOffHeight)) &&
            Load<uint32_t>(base_, kOffFormat) == kFourccNv12 && Load<uint32_t>(base_, kOffFrameBytes) == kFrameBytes &&
            Load<uint32_t>(base_, kOffSlotCount) == kFrameSlots;
   }
@@ -108,6 +113,8 @@ class Reader {
 
   const std::vector<uint8_t>& frame() const { return frame_; }
   uint32_t seq() const { return seq_; }
+  /** The writer's frame width: kWidth for landscape, kHeight for portrait. */
+  uint32_t width() const { return Load<uint32_t>(base_, kOffWidth); }
 
   /** Limited-range black NV12 (Y 16, UV 128): shown when there is no ring or no paused card. */
   static void Black(std::vector<uint8_t>& nv12) {
@@ -138,11 +145,11 @@ class Reader {
 /** Reference writer: the algorithm apps/host/FrameRing.cs follows. Used by tests and the ring probe. */
 class Writer {
  public:
-  explicit Writer(uint8_t* base, uint32_t pid) : base_(base) {
+  explicit Writer(uint8_t* base, uint32_t pid, bool portrait = false) : base_(base) {
     Store<uint32_t>(base_, kOffMagic, kMagic);
     Store<uint32_t>(base_, kOffVersion, kVersion);
-    Store<uint32_t>(base_, kOffWidth, kWidth);
-    Store<uint32_t>(base_, kOffHeight, kHeight);
+    Store<uint32_t>(base_, kOffWidth, portrait ? kHeight : kWidth);
+    Store<uint32_t>(base_, kOffHeight, portrait ? kWidth : kHeight);
     Store<uint32_t>(base_, kOffFormat, kFourccNv12);
     Store<uint32_t>(base_, kOffFrameBytes, kFrameBytes);
     Store<uint32_t>(base_, kOffSlotCount, kFrameSlots);

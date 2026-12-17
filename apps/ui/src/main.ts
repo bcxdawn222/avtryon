@@ -1,3 +1,4 @@
+import { FRAME } from './compositor/layout';
 import { createApp } from 'vue';
 import App from './App.vue';
 import './theme.css';
@@ -11,4 +12,4 @@ import { showOriginalOnDrop, tryon } from './tryon/tryon';
 startOutput();
 startFeed({ camera, tryon, showOriginalOnDrop, setSource });
 createApp(App).mount('#app');
-postToHost({ t: 'ready', ui: __UI_VERSION__ });
+postToHost({ t: 'ready', ui: __UI_VERSION__, w: FRAME.width, h: FRAME.height });

@@ -18,8 +18,7 @@ if (invite.length < 8) {
   process.exit(2);
 }
 mkdirSync(out, { recursive: true });
-const KEYS = ['avtryon.consent', 'avtryon.camera', 'avtryon.login', 'avtryon.showOriginalOnDrop'];
-const VERSION = '2026-12-17-draft-1';
+const KEYS = ['avtryon.camera', 'avtryon.login', 'avtryon.showOriginalOnDrop'];
 const failed = [];
 const say = (line) => process.stdout.write(`${line}\n`);
 const check = (name, ok, detail = '') => {
@@ -66,12 +65,11 @@ page.on('response', async (r) => {
 });
 const saved = await page.evaluate((keys) => keys.map((k) => localStorage.getItem(k)), KEYS);
 try {
-  // Preconditions (consent_drive and camera_drive cover them): consent given, signed out, no original on drops.
-  await page.evaluate(([version]) => {
-    localStorage.setItem('avtryon.consent', JSON.stringify({ version, acceptedAt: new Date().toISOString() }));
+  // Preconditions: signed out, no original on drops.
+  await page.evaluate(() => {
     localStorage.removeItem('avtryon.login');
     localStorage.setItem('avtryon.showOriginalOnDrop', '0');
-  }, [VERSION]);
+  });
   await page.reload();
 
   await page.getByRole('button', { name: '打开摄像头' }).click();

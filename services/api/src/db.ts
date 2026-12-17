@@ -30,14 +30,13 @@ CREATE TABLE IF NOT EXISTS session (
   charged_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS session_live ON session (account_id) WHERE state IN ('claimed', 'open');
--- One row per picture someone confirmed for "become the person in a picture" (plan PR5d, compliance section 6). The row is
--- written before the upload: who confirmed, the picture's sha256, which statement, when. url stays null until uploaded.
+-- One row per picture uploaded for "become the person in a picture" (plan PR5d). The row is written before the upload:
+-- who uploaded, the picture's sha256, when. url stays null until uploaded.
 CREATE TABLE IF NOT EXISTS character_image (
   id INTEGER PRIMARY KEY,
   account_id INTEGER NOT NULL REFERENCES account(id),
   image_sha256 TEXT NOT NULL,
-  statement_version TEXT NOT NULL,
-  confirmed_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
   url TEXT,
   uploaded_at INTEGER,
   removed_at INTEGER
@@ -63,6 +62,25 @@ export function openDb(path: string): Db {
   // Files from before xmax_model_id get the column; sessions open at that point have none, so their relays are refused.
   const columns = db.prepare('PRAGMA table_info(session)').all() as { name: string }[];
   if (!columns.some((c) => c.name === 'xmax_model_id')) db.exec('ALTER TABLE session ADD COLUMN xmax_model_id TEXT');
+  const images = db.prepare('PRAGMA table_info(character_image)').all() as { name: string }[];
+  if (images.some((c) => c.name === 'confirmed_at')) {
+    db.exec(`BEGIN;
+      CREATE TABLE character_image_new (
+        id INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES account(id),
+        image_sha256 TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        url TEXT,
+        uploaded_at INTEGER,
+        removed_at INTEGER
+      );
+      INSERT INTO character_image_new (id, account_id, image_sha256, created_at, url, uploaded_at, removed_at)
+        SELECT id, account_id, image_sha256, confirmed_at, url, uploaded_at, removed_at FROM character_image;
+      DROP TABLE character_image;
+      ALTER TABLE character_image_new RENAME TO character_image;
+      CREATE INDEX IF NOT EXISTS character_image_account ON character_image (account_id);
+      COMMIT;`);
+  }
   return db;
 }
 

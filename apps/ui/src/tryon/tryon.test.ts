@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { computed, shallowRef, watch } from 'vue';
 import type { CameraStatus } from '../camera/camera';
-import { CONSENT_ITEMS, createConsent } from '../consent/consent';
-import { memoryStorage } from '../consent/memory-storage';
 import { ApiError } from './api';
 import type { LinkOptions, XmaxLink } from './link';
 import { characterLook, garmentLook, type Look } from './look';
@@ -17,7 +15,6 @@ const cameraOn: CameraStatus = { kind: 'on', stream: document.createElement('can
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function setup(options: { ticket?: (character?: number) => Promise<{ ticket: string; expiresAt: number; model: string }> } = {}) {
-  const consent = createConsent(memoryStorage(), 'v1');
   const cameraStatus = shallowRef<CameraStatus>(cameraOn);
   const ticket = vi.fn(options.ticket ?? (async () => ({ ticket: 'av1.test', expiresAt: 0, model: 'x2.1' })));
   const links: { options: LinkOptions; link: XmaxLink & { closed: number; garments: string[] } }[] = [];
@@ -37,32 +34,29 @@ function setup(options: { ticket?: (character?: number) => Promise<{ ticket: str
   let frame = () => {};
   let check = () => {};
   const tryon = createTryon({
-    api: { ticket }, consent, camera: { status: computed(() => cameraStatus.value) },
+    api: { ticket }, camera: { status: computed(() => cameraStatus.value) },
     cameraVideo: document.createElement('video'), openLink, now: () => time,
     watchFrames: (_v, onFrame) => ((frame = onFrame), () => (frame = () => {})),
     every: (_ms, fn) => ((check = fn), () => (check = () => {})),
   });
   return {
-    tryon, consent, cameraStatus, ticket, openLink, links,
-    grant: () => consent.accept(CONSENT_ITEMS),
+    tryon, cameraStatus, ticket, openLink, links,
     frameAt: (t: number) => ((time = t), frame()),
     checkAt: (t: number) => ((time = t), check()),
   };
 }
 
 describe('try-on', () => {
-  it('needs current consent and an open camera; nothing is issued otherwise', async () => {
-    const { tryon, cameraStatus, ticket, grant } = setup();
-    await expect(tryon.start({ version: 'v1' }, COAT)).rejects.toThrow('consent');
-    const g = grant();
+  it('needs an open camera; nothing is issued otherwise', async () => {
+    const { tryon, cameraStatus, ticket } = setup();
     cameraStatus.value = { kind: 'off' };
-    await expect(tryon.start(g, COAT)).rejects.toThrow('camera');
+    await expect(tryon.start(COAT)).rejects.toThrow('camera');
     expect(ticket).toHaveBeenCalledTimes(0);
   });
 
   it('starting until the first result frame, then on and fresh; stalls after 1 s, back after 3 frames', async () => {
-    const { tryon, links, grant, frameAt, checkAt } = setup();
-    await tryon.start(grant(), COAT);
+    const { tryon, links, frameAt, checkAt } = setup();
+    await tryon.start(COAT);
     expect(tryon.status.value).toEqual({ kind: 'starting', look: COAT });
     expect(links[0]!.options.ticket).toBe('av1.test');
     expect(links[0]!.link.garments).toEqual(['g:g1']);
@@ -79,8 +73,8 @@ describe('try-on', () => {
   });
 
   it('changes garment in the same session', async () => {
-    const { tryon, links, openLink, grant, frameAt } = setup();
-    await tryon.start(grant(), COAT);
+    const { tryon, links, openLink, frameAt } = setup();
+    await tryon.start(COAT);
     frameAt(10);
     await tryon.change(DRESS);
     expect(links[0]!.link.garments).toEqual(['g:g1', 'g:g2']);
@@ -89,8 +83,8 @@ describe('try-on', () => {
   });
 
   it('a character picture gets its own ticket; going to it or between pictures starts a new session', async () => {
-    const { tryon, links, ticket, grant, frameAt } = setup();
-    await tryon.start(grant(), COAT);
+    const { tryon, links, ticket, frameAt } = setup();
+    await tryon.start(COAT);
     frameAt(10);
     expect(ticket).toHaveBeenLastCalledWith(undefined);
     await tryon.change(ME);
@@ -106,23 +100,24 @@ describe('try-on', () => {
     expect(links[1]!.link.closed).toBe(1);
   });
 
-  it('revoking consent or closing the camera ends the session and closes the link', async () => {
-    const { tryon, consent, cameraStatus, links, grant, frameAt } = setup();
-    await tryon.start(grant(), COAT);
+  it('closing the camera or losing it ends the session and closes the link', async () => {
+    const { tryon, cameraStatus, links, frameAt } = setup();
+    await tryon.start(COAT);
     frameAt(10);
-    consent.revoke();
+    cameraStatus.value = { kind: 'off' };
     expect(tryon.status.value.kind).toBe('off');
     expect(links[0]!.link.closed).toBe(1);
     expect(tryon.resultVideo.srcObject).toBeNull();
-    await tryon.start(grant(), COAT);
+    cameraStatus.value = cameraOn;
+    await tryon.start(COAT);
     cameraStatus.value = { kind: 'lost', label: 'x' };
     expect(tryon.status.value.kind).toBe('off');
     expect(links[1]!.link.closed).toBe(1);
   });
 
   it('the session failing on its own ends in failed with the reason', async () => {
-    const { tryon, links, grant, frameAt } = setup();
-    await tryon.start(grant(), COAT);
+    const { tryon, links, frameAt } = setup();
+    await tryon.start(COAT);
     frameAt(10);
     links[0]!.options.onLost('network');
     expect(tryon.status.value).toEqual({ kind: 'failed', message: '换装中断了：network' });
@@ -130,8 +125,8 @@ describe('try-on', () => {
   });
 
   it('no time left: failed with the server message, no link opened', async () => {
-    const { tryon, openLink, grant } = setup({ ticket: async () => { throw new ApiError(402, 'TIME_EXHAUSTED', '时长用完了'); } });
-    await tryon.start(grant(), COAT);
+    const { tryon, openLink } = setup({ ticket: async () => { throw new ApiError(402, 'TIME_EXHAUSTED', '时长用完了'); } });
+    await tryon.start(COAT);
     expect(tryon.status.value).toEqual({ kind: 'failed', message: '时长用完了' });
     expect(openLink).toHaveBeenCalledTimes(0);
   });
@@ -139,8 +134,8 @@ describe('try-on', () => {
   it('stopping while the ticket is on its way: a link opened after that is closed at once', async () => {
     let release = () => {};
     const pending = new Promise<void>((resolve) => (release = resolve));
-    const { tryon, links, grant } = setup({ ticket: async () => (await pending, { ticket: 'av1.late', expiresAt: 0, model: 'x2.1' }) });
-    const starting = tryon.start(grant(), COAT);
+    const { tryon, links } = setup({ ticket: async () => (await pending, { ticket: 'av1.late', expiresAt: 0, model: 'x2.1' }) });
+    const starting = tryon.start(COAT);
     tryon.stop();
     release();
     await starting;
@@ -150,12 +145,12 @@ describe('try-on', () => {
   });
 
   it('publishes link and render stats once per second and clears them on stop or failure', async () => {
-    const { tryon, links, grant, frameAt, checkAt } = setup();
+    const { tryon, links, frameAt, checkAt } = setup();
     const updates = vi.fn();
     watch(tryon.stats, updates, { flush: 'sync' });
 
     expect(tryon.stats.value).toEqual(EMPTY_STATS);
-    await tryon.start(grant(), COAT);
+    await tryon.start(COAT);
     const pushStats = links[0]!.options.onStats!;
     expect(pushStats).toBeTypeOf('function');
 
@@ -203,7 +198,7 @@ describe('try-on', () => {
     expect(tryon.stats.value).toEqual(EMPTY_STATS);
 
     // Session failure also clears stats.
-    await tryon.start(grant(), COAT);
+    await tryon.start(COAT);
     links[1]!.options.onStats?.({ arrivalFps: 25, delayMs: 90, uplinkKbps: 1000, downlinkKbps: 2500 });
     frameAt(3100);
     checkAt(4000);

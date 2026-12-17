@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { camera } from '../camera/camera';
-import { consent } from '../consent/consent';
 import { inHost } from '../host';
 import { readout, sharedWithHost } from '../output';
 import { api, messageOf } from '../tryon/api';
@@ -31,7 +30,6 @@ const currentAccount = computed<AccountSnapshot>(() => (api.signedIn.value ? acc
 const results = computed(() => {
   if (!service.value) return [];
   return evaluateChecks({
-    consent: consent.state.value,
     camera: camera.status.value,
     service: service.value,
     account: currentAccount.value,

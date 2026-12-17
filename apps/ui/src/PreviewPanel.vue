@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import BeautyPanel from './BeautyPanel.vue';
 import { camera, type CameraInfo } from './camera/camera';
-import { consent } from './consent/consent';
+import { FRAME } from './compositor/layout';
 import { compositor, drawn, readout, sharedWithHost } from './output';
 import StatsBar from './tryon/StatsBar.vue';
 import TryonPanel from './tryon/TryonPanel.vue';
 
-// Local preview of exactly what other apps receive: the output compositor's canvas, label included.
+// Local preview of exactly what other apps receive: the output compositor's canvas.
 const REMEMBERED = 'avtryon.camera';
 const DRAWN = { camera: '摄像头', result: '换装画面', test: '测试卡', connecting: '连接卡', paused: '暂停卡' } as const;
 const FAILED = {
@@ -41,9 +42,7 @@ const line = computed(() => {
 });
 
 async function start(): Promise<void> {
-  const grant = consent.grant();
-  if (!grant) return;
-  await camera.open(grant, chosen.value || undefined);
+  await camera.open(chosen.value || undefined);
   const s = status.value;
   if (s.kind === 'on' && s.deviceId) {
     chosen.value = s.deviceId;
@@ -76,9 +75,10 @@ onMounted(async () => {
     </div>
     <div ref="host" class="screen"></div>
     <TryonPanel />
+    <BeautyPanel />
     <StatsBar />
     <p class="meta">
-      对方看到的画面 · 1280×720 · 30fps · 画面：{{ drawn ? DRAWN[drawn] : '…' }} ·
+      对方看到的画面 · {{ FRAME.width }}×{{ FRAME.height }} · 30fps · 画面：{{ drawn ? DRAWN[drawn] : '…' }} ·
       {{ sharedWithHost ? `已送往虚拟摄像头，读出：${readout ?? '…'}` : '只在本页预览（没有宿主）' }}
     </p>
   </section>

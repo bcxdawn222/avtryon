@@ -15,7 +15,7 @@ abstract record HostMessage
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("t", out var t)) return null;
             return t.GetString() switch
             {
-                "ready" => new Ready(root.GetProperty("ui").GetString() ?? ""),
+                "ready" => new Ready(root.GetProperty("ui").GetString() ?? "", root.GetProperty("w").GetUInt32(), root.GetProperty("h").GetUInt32()),
                 "frame" => new FrameSent(root.GetProperty("seq").GetUInt32(), root.GetProperty("slot").GetInt32(),
                     root.GetProperty("at").GetDouble()),
                 "frameError" => new FrameFailed(),
@@ -30,7 +30,8 @@ abstract record HostMessage
     }
 }
 
-sealed record Ready(string UiVersion) : HostMessage;
+/// <summary>The page loaded; it composes Width x Height frames (1280x720, or 720x1280 in portrait).</summary>
+sealed record Ready(string UiVersion, uint Width, uint Height) : HostMessage;
 
 /// <summary>The page put frame Seq into shared buffer slot Slot (0-2) at At, milliseconds since the Unix epoch.</summary>
 sealed record FrameSent(uint Seq, int Slot, double At) : HostMessage;

@@ -1,24 +1,41 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { consent } from './consent/consent';
+import { ORIENTATION, setOrientation, type Orientation } from './orientation';
 
-const state = computed(() => consent.state.value);
-const when = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false });
+// Sizes are fixed at load (orientation.ts), so a change saves and reloads; the session and the camera stop.
+function pickOrientation(o: Orientation): void {
+  if (o === ORIENTATION) return;
+  if (!window.confirm('切换画面方向后 avtryon 会重新加载，正在进行的实时生成会停止，摄像头要重新打开。现在切换吗？')) return;
+  setOrientation(o);
+  location.reload();
+}
 </script>
 
 <template>
   <section class="settings">
-    <h2>同意与隐私</h2>
-    <template v-if="state.kind === 'granted'">
-      <p>已同意服务协议、隐私政策和人脸信息单独同意。协议版本 {{ state.record.version }}，同意时间 {{ when(state.record.acceptedAt) }}。</p>
-      <button class="revoke" @click="consent.revoke()">撤回同意</button>
-      <p class="note">撤回后摄像头立即关闭，再次使用要重新同意。</p>
-    </template>
-    <p v-else>还没有同意，摄像头不会打开。到「画面」页阅读并同意后才能使用。</p>
+    <h2>画面方向</h2>
+    <div class="orientation" role="radiogroup" aria-label="画面方向">
+      <label :class="{ on: ORIENTATION === 'landscape' }">
+        <input type="radio" name="orientation" :checked="ORIENTATION === 'landscape'" @change="pickOrientation('landscape')" />
+        <span>横屏 1280×720</span><small>OBS、腾讯会议、微信</small>
+      </label>
+      <label :class="{ on: ORIENTATION === 'portrait' }">
+        <input type="radio" name="orientation" :checked="ORIENTATION === 'portrait'" @change="pickOrientation('portrait')" />
+        <span>竖屏 720×1280</span><small>抖音直播</small>
+      </label>
+    </div>
+    <p class="note">竖屏从摄像头画面中间裁出 9:16，横着放的普通摄像头会比横屏糊一些；直播软件里要选对应的分辨率。</p>
   </section>
 </template>
 
 <style>
+.settings .orientation { display: flex; gap: 8px; margin: 8px 0; }
+.settings .orientation label {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm); background: var(--bg-surface); cursor: pointer;
+}
+.settings .orientation label:hover { background: var(--bg-surface-hover); }
+.settings .orientation label.on { border-color: var(--accent-border); background: var(--bg-surface-active); }
+.settings .orientation small { color: var(--text-muted); font-size: 12px; }
 .settings {
   max-width: 720px;
   padding: var(--space-5) var(--space-6);
@@ -39,25 +56,6 @@ const when = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: fa
   margin: 0 0 var(--space-4);
   color: var(--text-secondary);
   line-height: 1.6;
-}
-
-.settings .revoke {
-  padding: 8px 18px;
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
-}
-
-.settings .revoke:hover {
-  border-color: transparent;
-  background: var(--danger-bg);
-  color: var(--danger-text);
 }
 
 .settings .note {

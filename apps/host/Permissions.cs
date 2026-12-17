@@ -3,8 +3,8 @@ using Microsoft.Web.WebView2.Core;
 namespace Avtryon.Host;
 
 /// <summary>
-/// The page's own camera request is allowed without WebView2's prompt: the page asks for consent first, and only
-/// apps/ui/src/camera/camera.ts opens the camera. Every other permission, and any request from another page, is denied
+/// The page's own camera request is allowed without WebView2's prompt; apps/ui/src/camera/camera.ts is the only
+/// place that opens it. Every other permission, and any request from another page, is denied
 /// (v1 sends no audio).
 /// </summary>
 static class Permissions

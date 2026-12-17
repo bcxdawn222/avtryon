@@ -57,13 +57,21 @@ class RingFeed {
     return due;
   }
 
-  /** NV12 bytes (kFrameBytes) to show now. */
-  const uint8_t* Frame() {
+  /** NV12 bytes (kFrameBytes) to show now for a stream width wide. Black when the host writes the other orientation:
+   * the bytes would be a valid frame of the wrong shape. */
+  const uint8_t* Frame(uint32_t width) {
     const uint64_t nowUs = QpcMicroseconds();
     if (!reader_ && nowUs >= nextOpenUs_) Open(nowUs);
-    if (!reader_ || !reader_->LayoutMatches()) return black_.data();
+    if (!reader_ || !reader_->LayoutMatches() || reader_->width() != width) return black_.data();
     reader_->Next(nowUs);
     return reader_->frame().data();
+  }
+
+  /** The width the host writes now (kWidth until a ring is there), so the stream can offer that orientation first. */
+  uint32_t RingWidth() {
+    const uint64_t nowUs = QpcMicroseconds();
+    if (!reader_ && nowUs >= nextOpenUs_) Open(nowUs);
+    return reader_ && reader_->LayoutMatches() ? reader_->width() : avtryon::ring::kWidth;
   }
 
   /** The clock the host stamps frames with (FrameRing.NowUs in apps/host). */

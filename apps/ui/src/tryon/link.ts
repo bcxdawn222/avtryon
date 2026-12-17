@@ -1,3 +1,4 @@
+import { ORIENTATION, cropFor } from '../orientation';
 import { UPLOAD_FPS, UPLOAD_KBPS, uploadSize } from './format';
 import { createFrameSource } from './frame-source';
 import { promptOf, type Look } from './look';
@@ -73,7 +74,8 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
     });
   }
   await manager.setRemoteAudioVolume(0);
-  const size = uploadSize({ width: video.videoWidth, height: video.videoHeight }, sdk.supportedVideoFormats(model));
+  const crop = cropFor(ORIENTATION, { width: video.videoWidth, height: video.videoHeight });
+  const size = uploadSize({ width: crop.width, height: crop.height }, sdk.supportedVideoFormats(model));
   const source = createFrameSource(video, new sdk.RealtimeVideoFormat({
     ...size, fps: UPLOAD_FPS, maximumBitrate: UPLOAD_KBPS, encoderPreference: sdk.RealtimeVideoEncoderPreference.maintainFramerate,
   }));

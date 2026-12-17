@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { camera } from '../camera/camera';
-import { consent } from '../consent/consent';
 import { api } from './api';
 import { chosen, refresh } from './library';
 import { showOriginalOnDrop, tryon } from './tryon';
@@ -16,7 +15,7 @@ const line = computed(() => {
   const s = status.value;
   if (s.kind === 'starting') return `正在连接换装服务（${s.look.name}），对方看到的是连接卡。`;
   if (s.kind === 'on' && s.fresh) return `正在实时生成：${s.look.name}`;
-  if (s.kind === 'on') return `生成画面卡住了，对方暂时看到${showOriginalOnDrop.value ? '带标识的原画' : '暂停卡'}。`;
+  if (s.kind === 'on') return `生成画面卡住了，对方暂时看到${showOriginalOnDrop.value ? '摄像头原画' : '暂停卡'}。`;
   if (s.kind === 'failed') return s.message;
   if (!cameraOn.value) return '先打开摄像头，才能开始实时生成。';
   if (!api.signedIn.value) return '在左边登录、选一个素材，再开始实时生成。';
@@ -25,10 +24,9 @@ const line = computed(() => {
 });
 
 async function start(): Promise<void> {
-  const grant = consent.grant();
   const look = chosen.value;
-  if (!grant || !look) return;
-  await tryon.start(grant, look);
+  if (!look) return;
+  await tryon.start(look);
   void refresh();
 }
 

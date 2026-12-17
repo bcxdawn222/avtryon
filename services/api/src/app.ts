@@ -2,8 +2,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { accountFor, login } from './accounts.ts';
 import { sqliteBook } from './book.ts';
 import {
-  characterUrl, imageTypeOf, listCharacters, liveCount, markUploaded, MAX_CHARACTERS, MAX_IMAGE_BYTES, recordConfirmation, removeCharacter,
-  sha256Hex, STATEMENT_TEXT, STATEMENT_VERSION,
+  characterUrl, imageTypeOf, listCharacters, liveCount, markUploaded, MAX_CHARACTERS, MAX_IMAGE_BYTES, recordImage, removeCharacter,
+  sha256Hex,
 } from './character.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
@@ -173,10 +173,7 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
     return { ok: true };
   });
 
-  // Become the person in a picture (plan PR5d, compliance section 6). The statement is shown for each picture, and the
-  // upload carries the version the person confirmed; the confirmation is recorded before anything is uploaded.
-  app.get('/api/characters/statement', async () => ({ version: STATEMENT_VERSION, text: STATEMENT_TEXT }));
-
+  // Become the person in a picture (plan PR5d).
   app.get('/api/characters', async (req, reply) => {
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
@@ -186,16 +183,13 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
   app.post('/api/characters', { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
-    if ((req.query as { statement?: unknown }).statement !== STATEMENT_VERSION) {
-      return fail(reply, 409, 'STATEMENT_CHANGED', '确认说明有更新，请重新阅读后再确认');
-    }
     const image = req.body;
     const type = Buffer.isBuffer(image) ? imageTypeOf(image, String(req.headers['content-type'] ?? '')) : null;
     if (!type || !Buffer.isBuffer(image)) return fail(reply, 415, 'UNSUPPORTED_IMAGE', '只支持 JPG、PNG、WebP 图片');
     if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     if (liveCount(db, account.id) >= MAX_CHARACTERS) return fail(reply, 409, 'TOO_MANY_CHARACTERS', `最多存 ${MAX_CHARACTERS} 张人物图，先删掉不用的`);
     if (!uploadLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '上传太频繁，请稍后再试');
-    const id = recordConfirmation(db, account.id, sha256Hex(image), STATEMENT_VERSION, now());
+    const id = recordImage(db, account.id, sha256Hex(image), now());
     try {
       const url = await uploadImage(config, fetchImpl, now(), image, type);
       markUploaded(db, id, url, now());

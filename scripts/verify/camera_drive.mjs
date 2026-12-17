@@ -1,7 +1,7 @@
-// PR4 live check in the real host: open the camera, the output shows it, closing or revoking takes it off again.
+// PR4 live check in the real host: open the camera, the output shows it, closing takes it off again.
 //   node scripts/verify/camera_drive.mjs [--fake] [evidence dir]
 // --fake uses Chromium's fake camera (a moving test pattern) and saves screenshots. Without it the real camera is used
-// and no picture is saved, only states and numbers. Consent and the remembered camera are put back at the end.
+// and no picture is saved, only states and numbers. The remembered camera is put back at the end.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -11,8 +11,7 @@ const args = process.argv.slice(2);
 const fake = args.includes('--fake');
 const out = path.resolve(args.find((a) => !a.startsWith('--')) ?? path.join(root, '.kh', 'tmp', 'evidence', 'pr4'));
 mkdirSync(out, { recursive: true });
-const KEYS = ['avtryon.consent', 'avtryon.camera'];
-const VERSION = '2026-12-17-draft-1';
+const KEYS = ['avtryon.camera'];
 const failed = [];
 const say = (line) => process.stdout.write(`${line}\n`);
 
@@ -35,11 +34,8 @@ const host = await launchHost({ browserArgs: fake ? ['--use-fake-device-for-medi
 const page = host.page;
 const saved = await page.evaluate((keys) => keys.map((k) => localStorage.getItem(k)), KEYS);
 try {
-  // Precondition, not under test here (consent_drive.mjs drives it): consent given, no camera remembered.
-  await page.evaluate(([key, version]) => {
-    localStorage.setItem(key, JSON.stringify({ version, acceptedAt: new Date().toISOString() }));
-    localStorage.removeItem('avtryon.camera');
-  }, [KEYS[0], VERSION]);
+  // Precondition: no camera remembered.
+  await page.evaluate(() => localStorage.removeItem('avtryon.camera'));
   await page.reload();
 
   const open = page.getByRole('button', { name: '打开摄像头' });
@@ -48,7 +44,7 @@ try {
 
   const opened = Date.now();
   await open.click();
-  check('open: status names the camera', await within(page.getByText('正在使用：'), 10000), await page.getByRole('status').textContent());
+  check('open: status names the camera', await within(page.getByText('正在使用：'), 10000), await page.locator('.controls .status').textContent());
   check('open: output shows the camera', await drawnIs(page, '摄像头', 5000), `${Date.now() - opened} ms from click`);
   const options = await page.locator('select option').allTextContents();
   check('camera list leaves out avtryon Camera', options.length > 1 && !options.some((o) => o.startsWith('avtryon Camera')), options.join(' | '));
@@ -61,19 +57,15 @@ try {
 
   await page.getByRole('button', { name: '关闭摄像头' }).click();
   check('close: output back to the paused card within 1 s', await drawnIs(page, '暂停卡', 1000));
-  check('close: status says off', await page.getByText('摄像头没开').isVisible());
+  check('close: status says off', await page.getByText('摄像头没开', { exact: true }).isVisible());
 
   await open.click();
   await drawnIs(page, '摄像头', 10000);
   check('remembers the camera it opened', (await page.evaluate(() => localStorage.getItem('avtryon.camera') ?? '')).length > 0);
-  await page.getByRole('button', { name: '设置' }).click();
-  await page.getByRole('button', { name: '撤回同意' }).click();
-  await page.getByRole('button', { name: '画面' }).click();
-  for (const name of ['《服务协议》', '《隐私政策》', '我单独同意']) await page.getByRole('checkbox', { name }).check();
-  await page.getByRole('button', { name: '同意并继续' }).click();
-  check('after revoke and consent again: camera stayed off, output paused',
-    (await drawnIs(page, '暂停卡', 2000)) && (await page.getByText('摄像头没开').isVisible()));
-  await shot(page, '2-after-revoke.png');
+  await page.getByRole('button', { name: '关闭摄像头' }).click();
+  check('close again: camera off and output paused',
+    (await drawnIs(page, '暂停卡', 2000)) && (await page.getByText('摄像头没开', { exact: true }).isVisible()));
+  await shot(page, '2-after-close.png');
 } catch (error) {
   failed.push(`aborted: ${error.message}`);
   say(`x  aborted: ${error.message}`);

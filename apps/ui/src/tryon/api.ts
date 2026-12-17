@@ -16,9 +16,6 @@ export type Garment = {
 };
 export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string; readonly scope?: 'tryon' | 'character' };
 export type Character = { readonly id: number; readonly url: string; readonly createdAt: number };
-/** What each picture is confirmed against before upload (compliance section 6); the version goes with the upload. */
-export type Statement = { readonly version: string; readonly text: string };
-
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
@@ -97,11 +94,8 @@ export function createApi(
     updateGarment: (id: string, patch: { readonly name?: string; readonly kind?: GarmentKind }) =>
       call<Garment>('PATCH', `/garments/${encodeURIComponent(id)}`, patch),
     removeGarment: (id: string) => call<{ ok: true }>('DELETE', `/garments/${encodeURIComponent(id)}`),
-    statement: () => call<Statement>('GET', '/characters/statement'),
     characters: () => call<Character[]>('GET', '/characters'),
-    /** Only after the person confirmed this picture against this statement version. */
-    uploadCharacter: (picture: Blob, statementVersion: string) =>
-      call<Character>('POST', `/characters?statement=${encodeURIComponent(statementVersion)}`, picture),
+    uploadCharacter: (picture: Blob) => call<Character>('POST', '/characters', picture),
     removeCharacter: (id: number) => call<{ ok: true }>('DELETE', `/characters/${id}`),
     /** A try-on ticket, or with a character id one bound to that picture. */
     ticket: (character?: number) => call<IssuedTicket>('POST', '/ticket', character === undefined ? undefined : { character }),

@@ -7,11 +7,11 @@ namespace Avtryon.Host;
 
 // Writer side of the frame ring. native/vcam/include/frame_ring.h holds the layout and the reference Writer this class
 // follows; lint frame_ring_layout keeps the constants below equal to it. The host copies compositor NV12 bytes and
-// never changes them, so every frame in the ring carries the AI label the compositor put in.
+// never changes them, so every frame in the ring stays exactly as the compositor drew it.
 sealed unsafe class FrameRing : IDisposable
 {
     public const uint Magic = 0x52545641;
-    public const uint Version = 1;
+    public const uint Version = 2;
     public const uint Width = 1280;
     public const uint Height = 720;
     public const uint FourccNv12 = 0x3231564E;
@@ -88,6 +88,17 @@ sealed unsafe class FrameRing : IDisposable
     {
         Fill(PausedSlot, nv12);
         Commit(PausedSlot, 0, 0);
+    }
+
+    /// <summary>The page composes this size: landscape Width x Height or portrait Height x Width. Same bytes per frame.</summary>
+    public static bool SizeOk(uint width, uint height) => (width == Width && height == Height) || (width == Height && height == Width);
+
+    /// <summary>Tells the camera which orientation the frames are; it shows black to a stream opened on the other one.</summary>
+    public void SetSize(uint width, uint height)
+    {
+        if (!SizeOk(width, height)) throw new ArgumentException($"frame size {width}x{height} is neither {Width}x{Height} nor {Height}x{Width}");
+        Volatile.Write(ref U32(ring + OffWidth), width);
+        Volatile.Write(ref U32(ring + OffHeight), height);
     }
 
     void WriteHeader(bool resized)

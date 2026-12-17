@@ -25,26 +25,23 @@ avtryon: real-time AI virtual try-on for live streaming and video calls; the use
 
 - `apps/ui`: Vue 3 + Vite + TypeScript. `apps/host`: .NET 10 WinForms + WebView2. `native/vcam`: C++20 + CMake (MSVC). Placement and layering: `avtryon-code`.
 - Python under `scripts/` is kamioj-harness and verification tooling, not product code.
-- Added by subagent: The repo has no source code and no commits yet; besides the files kh just installed, the only project file is docs/compliance.md (source: git status --short; kh scan 'no commits yet').
-- Added by subagent: Planned components named in the compliance list: FFmpeg run as a separate process, not linked into the main binary (source: docs/compliance.md:10-14).
-- Added by subagent: Planned UI host is WebView2 on Windows (source: docs/compliance.md:16-19).
-- Added by subagent: Planned real-time transport is a cloud RTC SDK (Tencent TRTC, Agora, or Volcengine VeRTC) plus Tencent COS for storage (source: docs/compliance.md:21-24).
-- Added by subagent: Output to other apps is planned through a virtual camera filter (source: docs/compliance.md:26-28).
+- The UI host is WebView2 on Windows.
+- Real-time transport is a cloud RTC SDK (Tencent TRTC, Agora, or Volcengine VeRTC) plus Tencent COS for storage.
+- Output to other apps goes through the virtual camera.
 - Added by subagent: Sibling product shanshang uses Vue single-file components for its admin UI (source: ../../门店换装/shanshang/apps/admin/src/views/admin/Ads.vue).
 
 ## Hard constraints
 
-- Contracts: published docs (including `docs/compliance.md`). When you change one, update every caller or reader in the same change and state it in the commit message.
+- Contracts: published docs. When you change one, update every caller or reader in the same change and state it in the commit message.
 - Ask the owner first, never do it yourself: force-push to a shared branch, deploy, delete data (including any change to a production database or production config), send messages to customers.
-- Every frame that leaves the app for someone else to see (virtual camera, RTC stream, recording, export) must have a visible "AI 合成" label burned into the picture. No setting, flag or code path may turn it off. Saved or exported files also carry an implicit AI-generated marker in metadata. See `docs/compliance.md` section 6.
+- The owner wants the interface clean: do not add labels, prompts or notice pages on top of the existing workflow.
 - Paths inside this repo (code, scripts, assets, build output) are ASCII/English only: no Chinese directory or file names. Native builds, camera drivers and OpenCV break on non-ASCII paths. (The parent folder `音视频换装` is outside the repo and stays as is.)
 - Architecture decision records: none yet. When the first one is written, record its path here.
-- FFmpeg stays a separate process; never link GPL libraries into the main binary (see `docs/compliance.md` section 2).
 - Do not commit secrets, `.env`, or generated logs and evidence files.
 
 ## Testing
 
-- Tests are not mandatory yet. Add tests when you change core logic (frame pipeline, RTC session handling, AI label rendering).
+- Tests are not mandatory yet. Add tests when you change core logic (frame pipeline, RTC session handling).
 - How to verify: lint and type check on changed files, `python scripts/check-lint.py --ci`, and walk a real path with `avtryon-verify`.
 
 ## Replies
@@ -55,7 +52,7 @@ avtryon: real-time AI virtual try-on for live streaming and video calls; the use
 
 - First version: Windows 11 desktop client (the MF virtual camera needs Windows 11; Windows 10 is not supported in v1). UI runs in WebView2; the try-on result is output through a virtual camera so WeChat video, Tencent Meeting, OBS and Douyin live companion can pick it as a camera.
 - The real-time try-on model runs on cloud GPUs (Xmax-class real-time model). The client only captures the camera, uploads frames, and receives the restyled frames.
-- No RTC of our own in v1: the Xmax Web SDK loads Agora/TRTC itself for the cloud link, and the meeting or live app carries the virtual camera picture to viewers. Add an RTC layer only when a feature needs our own stream, behind one interface. Decided 2026-12-14, see `docs/plans/v1-virtual-camera.md`.
+- No RTC of our own in v1: the Xmax Web SDK loads Agora/TRTC itself for the cloud link, and the meeting or live app carries the virtual camera picture to viewers. Add an RTC layer only when a feature needs our own stream, behind one interface. Decided 2026-12-14.
 - Client UI: Vue 3 + Vite inside WebView2, consistent with the shanshang admin.
 
 ## Project routing

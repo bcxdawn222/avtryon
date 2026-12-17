@@ -1,4 +1,5 @@
 import type { RealtimeExternalFrameSink, RealtimeExternalVideoSource, RealtimeVideoFormat } from '@xmaxai/web-sdk';
+import { ORIENTATION, cropFor } from '../orientation';
 
 // Hands the frames the page already shows to the SDK, instead of the camera track: given the track, the RTC layer
 // would reset its capture settings under our own preview (after shanshang apps/device/src/views/cameraFrameSource.ts).
@@ -26,7 +27,9 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
       let frame: VideoFrame | undefined;
       try {
         timestamp = Math.max(timestamp + 1, Math.round(now * 1000));
-        frame = new VideoFrame(video, { timestamp, displayWidth: videoFormat.width, displayHeight: videoFormat.height });
+        // Portrait sends the centred 9:16 strip, the same crop the output shows (orientation.ts).
+        const visibleRect = cropFor(ORIENTATION, { width: video.videoWidth, height: video.videoHeight });
+        frame = new VideoFrame(video, { timestamp, visibleRect, displayWidth: videoFormat.width, displayHeight: videoFormat.height });
         target.pushVideo(frame);
         lastSent = now;
         errors = 0;

@@ -96,7 +96,12 @@ sealed class MainForm : Form
     {
         switch (HostMessage.Parse(json))
         {
+            case Ready ready when !FrameRing.SizeOk(ready.Width, ready.Height):
+                log.Write(new Page(ready.UiVersion, webview2));
+                WriteStatus("failed", web.CoreWebView2.Source, ready.UiVersion, webview2, $"page frame size {ready.Width}x{ready.Height}");
+                break;
             case Ready ready:
+                ring?.SetSize(ready.Width, ready.Height);
                 if (ring is not null && shared is not null)
                     web.CoreWebView2.PostSharedBufferToScript(shared, CoreWebView2SharedBufferAccess.ReadWrite, null);
                 Reached(Stage.PageReady);

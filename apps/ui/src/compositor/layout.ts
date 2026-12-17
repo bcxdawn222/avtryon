@@ -1,8 +1,10 @@
 export type Size = { readonly width: number; readonly height: number };
 export type Rect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 
-// Every frame that leaves the app is this size (docs/plans/v1-release.md PR3).
-export const FRAME: Size = { width: 1280, height: 720 };
+import { ORIENTATION, frameFor } from '../orientation';
+
+// Every frame that leaves the app is this size: 1280x720, or 720x1280 in portrait.
+export const FRAME: Size = frameFor(ORIENTATION);
 
 export const UI_FONT = "'Microsoft YaHei', 'PingFang SC', sans-serif";
 

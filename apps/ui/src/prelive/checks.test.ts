@@ -3,7 +3,6 @@ import {
   LOW_BALANCE_MS,
   checkAccount,
   checkCamera,
-  checkConsent,
   checkLook,
   checkService,
   checkVcam,
@@ -15,7 +14,6 @@ import {
 
 function readySnapshot(): PreliveSnapshot {
   return {
-    consent: { kind: 'granted', record: { version: '1', acceptedAt: '2026-12-16T00:00:00.000Z' } },
     camera: { kind: 'on', label: 'USB Camera' },
     service: { kind: 'ok' },
     account: { kind: 'ok', name: '主播A', balanceMs: 30 * 60_000 },
@@ -23,28 +21,6 @@ function readySnapshot(): PreliveSnapshot {
     chosen: { name: '黑色西装' },
   };
 }
-
-describe('checkConsent', () => {
-  it('covers granted and all needed reasons', () => {
-    expect(checkConsent({ kind: 'granted', record: { version: '2', acceptedAt: '2026-12-16T00:00:00.000Z' } })).toMatchObject({
-      id: 'consent',
-      level: 'ok',
-    });
-    expect(checkConsent({ kind: 'needed', why: 'first' })).toMatchObject({ id: 'consent', level: 'bad', fix: expect.any(String) });
-    expect(checkConsent({ kind: 'needed', why: 'version' })).toMatchObject({
-      id: 'consent',
-      level: 'bad',
-      text: expect.stringContaining('更新'),
-      fix: expect.any(String),
-    });
-    expect(checkConsent({ kind: 'needed', why: 'revoked' })).toMatchObject({
-      id: 'consent',
-      level: 'bad',
-      text: expect.stringContaining('撤回'),
-      fix: expect.any(String),
-    });
-  });
-});
 
 describe('checkCamera', () => {
   it('covers on (with and without name), opening, off, lost, and every failure reason', () => {
@@ -183,9 +159,9 @@ describe('checkLook', () => {
 });
 
 describe('evaluateChecks & summarizeChecks', () => {
-  it('returns all 6 items in order and marks ready when every check is ok', () => {
+  it('returns all 5 items in order and marks ready when every check is ok', () => {
     const items = evaluateChecks(readySnapshot());
-    expect(items.map((i) => i.id)).toEqual(['consent', 'camera', 'service', 'account', 'vcam', 'look']);
+    expect(items.map((i) => i.id)).toEqual(['camera', 'service', 'account', 'vcam', 'look']);
     expect(items.every((i) => i.level === 'ok')).toBe(true);
     expect(summarizeChecks(items)).toEqual({ ready: true, level: 'ok', text: '可以开播了' });
   });

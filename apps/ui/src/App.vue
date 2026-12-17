@@ -3,8 +3,6 @@ import { computed, ref } from 'vue';
 import AboutPanel from './AboutPanel.vue';
 import AccountPanel from './AccountPanel.vue';
 import { camera } from './camera/camera';
-import ConsentForm from './consent/ConsentForm.vue';
-import { consent } from './consent/consent';
 import { inHost } from './host';
 import { drawn, sharedWithHost } from './output';
 import PreviewPanel from './PreviewPanel.vue';
@@ -19,7 +17,6 @@ import { tryon } from './tryon/tryon';
 type Tab = 'preview' | 'prelive' | 'account' | 'settings' | 'about';
 const version = __UI_VERSION__;
 const tab = ref<Tab>('preview');
-const granted = computed(() => consent.state.value.kind === 'granted');
 const PAGES: { id: Tab; label: string; icon: string }[] = [
   { id: 'preview', label: '画面', icon: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h10A1.5 1.5 0 0 1 16 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 3 17.5v-11ZM16 10l5-3v10l-5-3' },
   { id: 'prelive', label: '开播检查', icon: 'M9 12l2 2 4-4M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z' },
@@ -50,15 +47,12 @@ const tryonText = computed(() => (live.value ? '实时生成中' : busy.value ? 
           <span>{{ p.label }}</span>
         </button>
       </nav>
-      <template v-if="granted">
-        <h2 class="section">素材</h2>
-        <LibraryPanel />
-      </template>
+      <h2 class="section">素材</h2>
+      <LibraryPanel />
     </aside>
     <main class="page">
-      <ConsentForm v-if="tab === 'preview' && !granted" />
-      <!-- v-show keeps the preview mounted while consent holds: the output loop and its canvas run whichever page is open. -->
-      <PreviewPanel v-if="granted" v-show="tab === 'preview'" />
+      <!-- v-show keeps the preview mounted: the output loop and its canvas run whichever page is open. -->
+      <PreviewPanel v-show="tab === 'preview'" />
       <PreliveCheck v-if="tab === 'prelive'" />
       <AccountPanel v-if="tab === 'account'" />
       <SettingsPanel v-if="tab === 'settings'" />

@@ -1,9 +1,8 @@
 """Only the compositor converts frames to NV12 (hard zero).
 
-Frames for other apps must leave through readFrame in apps/ui/src/compositor/compositor.ts, which copies the AI label in
-and checks its bytes. nv12.ts and nv12-gpu.ts turn any picture into NV12, so a file outside apps/ui/src/compositor/ that
-imports them could send a camera frame with no label. This goes red on such an import. NV12_BYTES is re-exported from
-compositor.ts for callers that only need the buffer size.
+Frames for other apps must leave through readFrame in apps/ui/src/compositor/compositor.ts. nv12.ts and nv12-gpu.ts
+turn any picture into NV12, so a file outside apps/ui/src/compositor/ that imports them bypasses the compositor. This
+goes red on such an import. NV12_BYTES is re-exported from compositor.ts for callers that only need the buffer size.
 """
 
 from __future__ import annotations
@@ -29,8 +28,8 @@ def check(save: bool) -> list[str]:
             for number, line in enumerate(handle, 1):
                 for match in IMPORT.finditer(line):
                     found.append(f"{rel}:{number}: imports {match.group(1)}. Frames leave only through readFrame in "
-                                 "compositor.ts, which adds the AI label. Use createCompositor().readFrame, and import "
-                                 "NV12_BYTES from ./compositor/compositor")
+                                 "compositor.ts. Use createCompositor().readFrame, and import NV12_BYTES from "
+                                 "./compositor/compositor")
     if not found:
         print("  NV12 conversion is imported only inside the compositor")
     return found
