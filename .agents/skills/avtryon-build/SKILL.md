@@ -60,3 +60,6 @@ python scripts/check-lint.py --ci
 ## Tools
 
 - `Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File <repo>/scripts/verify/vcam-install.ps1 -Dll <repo>/out/vcam/Release/avtryon_vcam.dll -User DOMAIN\user -Log <repo>/.kh/tmp/vcam-install.log", then out/vcam/Release/vcamctl.exe install (absolute <repo> paths: the elevated shell starts in System32)`: first time on a machine, or after the media source CLSID changes: registers the camera DLL in HKLM (admin, one UAC; dev only, release uses the PR7 installer).
+- `powershell -File scripts/release/package.ps1 -Tag <tag>`: packaging out/host and out/vcam/Release into the self-contained release zip after build.ps1.
+- `scripts/release/register-camera.cmd (packaged into zip root)`: shipped in the release zip so users can register avtryon Camera with one UAC prompt.
+- `scripts/release/unregister-camera.cmd (packaged into zip root)`: shipped in the release zip so users can remove avtryon Camera via vcamctl remove.

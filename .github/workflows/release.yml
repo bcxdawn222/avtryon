@@ -41,31 +41,19 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
-      - name: Package host archive
+      - name: Package release archive
         shell: powershell
-        run: |
-          $tag = $env:GITHUB_REF_NAME
-          $archive = "out/avtryon-$tag-win-x64.zip"
-          if (Test-Path $archive) { Remove-Item -Force $archive }
-          Compress-Archive -Path out/host/* -DestinationPath $archive -CompressionLevel Optimal
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/package.ps1 -Tag $env:GITHUB_REF_NAME
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: out/avtryon-${{ github.ref_name }}-win-x64.zip
           body: |
-            ## 安装与使用说明
+            ## 使用步骤（仅支持 Windows 11 x64）
 
-            - **系统要求**：仅支持 Windows 11 x64（Media Foundation 虚拟摄像头需要 Windows 11，且需已安装 Microsoft Edge WebView2 Runtime）。
-            - **代码签名提示**：本版本可执行文件未做代码签名，首次运行 `avtryon.exe` 时 Windows 会提示「未知发布者」（SmartScreen 拦截），点击「更多信息 -> 仍要运行」即可。
-            - **虚拟摄像头注册（需管理员权限，仅首次运行或 CLSID 变更时需要）**：
-              1. 当前版本尚未打包独立安装程序，压缩包仅包含 `out/host`（`avtryon.exe` 与前端界面）。虚拟摄像头需要源码仓库中的注册脚本 `scripts/verify/vcam-install.ps1` 以及通过 `build.ps1` 构建出的 `out/vcam/Release/avtryon_vcam.dll` 与 `out/vcam/Release/vcamctl.exe`。
-              2. 以管理员权限运行一次注册脚本（将 DLL 复制到 `%ProgramData%\avtryon\vcam` 并通过 `regsvr32` 注册到 HKLM，以下路径请替换为本机绝对路径）：
-                 ```powershell
-                 Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File <repo>\scripts\verify\vcam-install.ps1 -Dll <repo>\out\vcam\Release\avtryon_vcam.dll -User $env:USERDOMAIN\$env:USERNAME -Log <repo>\vcam-install.log"
-                 ```
-              3. 注册完成后，在普通权限终端运行一次以下命令创建 `avtryon Camera`：
-                 ```powershell
-                 <repo>\out\vcam\Release\vcamctl.exe install
-                 ```
-              4. 之后打开 `avtryon.exe`，即可在微信视频、腾讯会议、OBS 或抖音直播伴侣中选择 `avtryon Camera`。
+            1. 解压 `avtryon-${{ github.ref_name }}-win-x64.zip` 到任意英文路径目录。
+            2. 首次使用双击根目录的 `register-camera.cmd`，在弹出的管理员权限提示中点「是」，等待窗口提示 `avtryon Camera is ready.`。
+            3. 打开 `app\avtryon.exe`，登录邀请码后即可在微信视频、腾讯会议、OBS 或抖音直播伴侣中选择 `avtryon Camera`。
+
+            > **安全提示**：本版本未做代码签名，首次打开 `app\avtryon.exe` 时 Windows 会提示「未知发布者」（SmartScreen 拦截），点击「更多信息 -> 仍要运行」即可。如需移除虚拟摄像头，可运行根目录的 `unregister-camera.cmd`。

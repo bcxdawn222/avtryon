@@ -112,13 +112,14 @@ powershell -File build.ps1 -Run
 仓库通过 GitHub Actions 自动构建并发布版本：
 
 - **持续集成（`.github/workflows/ci.yml`）**：每次 `push` 和 `pull_request` 自动运行门禁检查（`python scripts/check-lint.py --ci`）、UI 类型检查 / 单元测试 / 构建、API 类型检查 / 单元测试，以及 Windows 完整构建与测试，并上传 `out/host` 产物。
-- **发布版本（`.github/workflows/release.yml`）**：推送 `v*` 格式的标签时触发，在 `windows-latest` 上运行 `build.ps1`，将 `out/host` 打包为 `avtryon-<tag>-win-x64.zip` 并发布到 GitHub Releases。
+- **发布版本（`.github/workflows/release.yml`）**：推送 `v*` 格式的标签时触发，在 `windows-latest` 上运行 `build.ps1` 与 `scripts/release/package.ps1`，生成自包含压缩包 `avtryon-<tag>-win-x64.zip`（含 `app/`、`vcam/`、`vcam-install.ps1`、`register-camera.cmd`、`unregister-camera.cmd`）并发布到 GitHub Releases。
 
-发版前请先在本地确认门禁与构建全部通过：
+发版前或本地测试打包，可在仓库根目录执行：
 
 ```powershell
 python scripts/check-lint.py --ci
 powershell -File build.ps1
+powershell -File scripts/release/package.ps1 -Tag v0.1.0
 ```
 
 确认无误后在目标提交上打标签并推送即可触发发版：
