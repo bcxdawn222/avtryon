@@ -43,6 +43,17 @@ CREATE TABLE IF NOT EXISTS character_image (
   removed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS character_image_account ON character_image (account_id);
+CREATE TABLE IF NOT EXISTS garment_image (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES account(id),
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('top', 'bottom', 'dress')),
+  url TEXT NOT NULL,
+  image_sha256 TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  removed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS garment_image_account ON garment_image (account_id);
 `;
 
 export function openDb(path: string): Db {

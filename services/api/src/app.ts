@@ -7,6 +7,10 @@ import {
 } from './character.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
+import {
+  addGarment, hasGarmentUrl, listGarments, liveGarmentCount, MAX_GARMENTS, parseGarmentId, parseGarmentKind,
+  parseGarmentName, removeGarment, updateGarment, type GarmentKind,
+} from './garments.ts';
 import { createForwarder, type Endpoint } from './proxy.ts';
 import { newTicketId, sealTicket, type Scope } from './ticket.ts';
 import { listUsageSessions } from './usage.ts';
@@ -40,10 +44,11 @@ const fail = (reply: FastifyReply, status: number, code: string, message: string
 export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps) {
   const app = Fastify({ logger, bodyLimit: 64 * 1024 });
   const book = sqliteBook(db);
-  const forward = createForwarder({ config, book, fetchImpl, now });
+  const forward = createForwarder({ config, book, fetchImpl, now, garmentAllowed: (accountId, url) => hasGarmentUrl(db, accountId, url) });
   const loginLimit = limiter(10, 60_000, now);
   const ticketLimit = limiter(6, 60_000, now);
   const uploadLimit = limiter(10, 60 * 60_000, now);
+  const garmentUploadLimit = limiter(30, 60 * 60_000, now);
 
   // The SDK sends DELETE and PUT with a JSON content type and no body.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
@@ -66,7 +71,7 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
     if (typeof origin === 'string' && config.allowedOrigins.includes(origin)) {
       reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
       if (req.method === 'OPTIONS') {
-        reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE')
+        reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE')
           .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Api-Key, X-Platform, X-SDK-Version')
           .header('Access-Control-Max-Age', '600');
         if (req.headers['access-control-request-private-network'] === 'true') reply.header('Access-Control-Allow-Private-Network', 'true');
@@ -104,8 +109,68 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
   });
 
   app.get('/api/garments', async (req, reply) => {
-    if (!signedIn(req)) return notSignedIn(reply);
-    return config.garments;
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    return [...config.garments, ...listGarments(db, account.id)];
+  });
+
+  app.post('/api/garments', { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const query = req.query as { name?: unknown; kind?: unknown };
+    const name = parseGarmentName(query.name);
+    if (!name) return fail(reply, 400, 'BAD_GARMENT_NAME', '衣服名字需要 1 到 30 个字');
+    const kind = parseGarmentKind(query.kind);
+    if (!kind) return fail(reply, 400, 'BAD_GARMENT_KIND', '衣服类型只能选上衣、下装或连衣裙');
+    const image = req.body;
+    const type = Buffer.isBuffer(image) ? imageTypeOf(image, String(req.headers['content-type'] ?? '')) : null;
+    if (!type || !Buffer.isBuffer(image)) return fail(reply, 415, 'UNSUPPORTED_IMAGE', '只支持 JPG、PNG、WebP 图片');
+    if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
+    if (liveGarmentCount(db, account.id) >= MAX_GARMENTS) return fail(reply, 409, 'TOO_MANY_GARMENTS', `最多存 ${MAX_GARMENTS} 件衣服，先删掉不用的`);
+    if (!garmentUploadLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '上传太频繁，请稍后再试');
+    try {
+      const url = await uploadImage(config, fetchImpl, now(), image, type);
+      return addGarment(db, account.id, { name, kind, url, imageSha256: sha256Hex(image), now: now() });
+    } catch (error) {
+      if (error instanceof UpstreamError) return fail(reply, 502, 'UPLOAD_FAILED', '图片上传失败，请重试');
+      throw error;
+    }
+  });
+
+  app.patch('/api/garments/:id', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const body = req.body;
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return fail(reply, 400, 'BAD_REQUEST', '参数不正确');
+    const record = body as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 0 || !keys.every((k) => k === 'name' || k === 'kind')) return fail(reply, 400, 'BAD_REQUEST', '参数不正确');
+    let name: string | undefined;
+    let kind: GarmentKind | undefined;
+    if ('name' in record && record.name !== undefined) {
+      const parsed = parseGarmentName(record.name);
+      if (!parsed) return fail(reply, 400, 'BAD_GARMENT_NAME', '衣服名字需要 1 到 30 个字');
+      name = parsed;
+    }
+    if ('kind' in record && record.kind !== undefined) {
+      const parsed = parseGarmentKind(record.kind);
+      if (!parsed) return fail(reply, 400, 'BAD_GARMENT_KIND', '衣服类型只能选上衣、下装或连衣裙');
+      kind = parsed;
+    }
+    if (name === undefined && kind === undefined) return fail(reply, 400, 'BAD_REQUEST', '参数不正确');
+    const id = parseGarmentId((req.params as { id: string }).id);
+    if (id === null) return fail(reply, 404, 'NO_SUCH_GARMENT', '找不到这件衣服');
+    const updated = updateGarment(db, account.id, id, { name, kind });
+    if (!updated) return fail(reply, 404, 'NO_SUCH_GARMENT', '找不到这件衣服');
+    return updated;
+  });
+
+  app.delete('/api/garments/:id', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const id = parseGarmentId((req.params as { id: string }).id);
+    if (id === null || !removeGarment(db, account.id, id, now())) return fail(reply, 404, 'NO_SUCH_GARMENT', '找不到这件衣服');
+    return { ok: true };
   });
 
   // Become the person in a picture (plan PR5d, compliance section 6). The statement is shown for each picture, and the

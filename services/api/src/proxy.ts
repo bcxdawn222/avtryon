@@ -38,6 +38,7 @@ export type ForwarderDeps = {
   readonly book: SessionBook;
   readonly fetchImpl: typeof fetch;
   readonly now: () => number;
+  readonly garmentAllowed: (accountId: number, url: string) => boolean;
 };
 
 type Call = {
@@ -58,7 +59,7 @@ const fail = (status: number, code: string, message: string): ProxyResponse => (
 
 const BAD_REQUEST = fail(400, 'BAD_REQUEST', '参数不正确');
 
-function plan(req: ProxyRequest, ticket: Ticket, config: Config): Call | ProxyResponse {
+function plan(req: ProxyRequest, ticket: Ticket, config: Config, garmentAllowed: (accountId: number, url: string) => boolean): Call | ProxyResponse {
   const body = req.body;
   switch (req.endpoint) {
     case 'session':
@@ -72,14 +73,15 @@ function plan(req: ProxyRequest, ticket: Ticket, config: Config): Call | ProxyRe
       if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId) || typeof modelId !== 'string' || !SESSION_ID.test(modelId) || !isObject(data)) {
         return BAD_REQUEST;
       }
-      // A tryon ticket may name any listed garment; a character ticket only the picture it was issued for. This guards
-      // the HTTP relay only: commands over RTC go to Xmax directly.
+      // A tryon ticket may name any listed garment or this account's own live uploaded garment; a character ticket
+      // only the picture it was issued for. This guards the HTTP relay only: commands over RTC go to Xmax directly.
       const params = data.params;
       if (isObject(params) && 'ref_image_path' in params) {
         const ref = params.ref_image_path;
-        if (ticket.scope === 'character'
-          ? typeof ref !== 'string' || sha256Hex(ref) !== ticket.refHash
-          : !config.garments.some((g) => g.url === ref)) {
+        const allowed = ticket.scope === 'character'
+          ? typeof ref === 'string' && sha256Hex(ref) === ticket.refHash
+          : typeof ref === 'string' && (config.garments.some((g) => g.url === ref) || garmentAllowed(ticket.accountId, ref));
+        if (!allowed) {
           return fail(400, 'INVALID_REF', ticket.scope === 'character' ? '只能用这次选的人物图' : '这件衣服不能试穿');
         }
       }
@@ -111,7 +113,7 @@ function modelIdOf(body: unknown): string | null {
   return typeof data.modelUid === 'string' && SESSION_ID.test(data.modelUid) ? data.modelUid : null;
 }
 
-export function createForwarder({ config, book, fetchImpl, now }: ForwarderDeps) {
+export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }: ForwarderDeps) {
   async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>): Promise<Response> {
     return fetchImpl(`${config.xmax.apiBase}${call.path}`, {
       method: call.method,
@@ -129,7 +131,7 @@ export function createForwarder({ config, book, fetchImpl, now }: ForwarderDeps)
     const opened = openTicket(config.ticketSecret, req.token, now(), grace);
     if (!opened.ok) return fail(401, 'INVALID_TICKET', '试穿凭证无效或已过期');
     const ticket = opened.ticket;
-    const call = plan(req, ticket, config);
+    const call = plan(req, ticket, config, garmentAllowed);
     if ('status' in call) return call;
     if (req.endpoint === 'session') {
       if (!book.claim(ticket, now())) return fail(409, 'SESSION_BOUND', '这张凭证已经建过会话');
