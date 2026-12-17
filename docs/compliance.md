@@ -22,6 +22,10 @@
 
 - 在应用内或官网注明使用了腾讯云 TRTC、声网 Agora、火山引擎 VeRTC、腾讯云 COS。
 - 遵守这些平台的开放平台协议和隐私政策。
+- avtryon 实际情况（2026-12-17，PR5b）：客户端只带 Xmax Web SDK（MIT）和它的传输层声网 Agora Web SDK 4.24.8。
+  Agora 的 npm 包声明 MIT，但没有附许可证原文，只有文件头「Copyright AgoraInc.」，分发条款待法务确认
+  （`third_party/licenses/agora-rtc-sdk-ng-NOTICE.txt`）。TRTC、VeRTC、COS 上传和 Agora 美颜扩展都不随客户端分发
+  （`apps/ui/build/xmax-proxy.ts`），衣服图片由服务端上传到 Xmax 的 COS。「关于」页列出的就是实际打包的组件。
 
 ## 5. 虚拟摄像头滤镜（第 20 项）
 

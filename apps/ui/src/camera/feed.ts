@@ -1,31 +1,59 @@
-import { watch } from 'vue';
+import { watch, type Ref } from 'vue';
 import type { Source } from '../compositor/compositor';
+import type { TryonStatus } from '../tryon/tryon';
 import type { Camera, CameraStatus } from './camera';
 
-// The output follows the camera status here, outside any component: revoking consent unmounts the preview, and the
-// person must leave the output at that moment whichever tab is open.
+// The output follows the camera and try-on status here, outside any component: revoking consent unmounts the
+// preview, and the person must leave the output at that moment whichever tab is open.
 
-export function sourceFor(status: CameraStatus, video: HTMLVideoElement): Source {
-  if (status.kind === 'on') return { kind: 'camera', picture: video };
-  if (status.kind === 'opening') return { kind: 'card', card: 'connecting' };
-  return { kind: 'card', card: 'paused' };
-}
+/** Plays the open camera; the output and the try-on upload both read it. */
+export const cameraVideo = createVideo();
 
-export function startCameraFeed(camera: Camera, setSource: (source: Source) => void): void {
+function createVideo(): HTMLVideoElement {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
+  return video;
+}
+
+const card = (c: 'connecting' | 'paused'): Source => ({ kind: 'card', card: c });
+
+export function sourceFor(
+  camera: CameraStatus,
+  tryon: TryonStatus,
+  showOriginalOnDrop: boolean,
+  videos: { readonly camera: HTMLVideoElement; readonly result: HTMLVideoElement },
+): Source {
+  if (camera.kind === 'opening') return card('connecting');
+  if (camera.kind !== 'on') return card('paused');
+  if (tryon.kind === 'starting') return card('connecting');
+  if (tryon.kind === 'on') {
+    if (tryon.fresh) return { kind: 'result', picture: videos.result };
+    return showOriginalOnDrop ? { kind: 'camera', picture: videos.camera } : card('paused');
+  }
+  return { kind: 'camera', picture: videos.camera };
+}
+
+export type FeedDeps = {
+  readonly camera: Pick<Camera, 'status'>;
+  readonly tryon: { readonly status: Ref<TryonStatus>; readonly resultVideo: HTMLVideoElement };
+  readonly showOriginalOnDrop: Ref<boolean>;
+  readonly video?: HTMLVideoElement;
+  readonly setSource: (source: Source) => void;
+};
+
+export function startFeed({ camera, tryon, showOriginalOnDrop, video = cameraVideo, setSource }: FeedDeps): void {
+  watch(camera.status, (status) => {
+    if (status.kind !== 'on') {
+      video.srcObject = null;
+      return;
+    }
+    video.srcObject = status.stream;
+    video.play().catch((error: unknown) => console.warn('camera preview did not start:', error));
+  }, { immediate: true, flush: 'sync' });
   watch(
-    camera.status,
-    (status) => {
-      setSource(sourceFor(status, video));
-      if (status.kind !== 'on') {
-        video.srcObject = null;
-        return;
-      }
-      video.srcObject = status.stream;
-      video.play().catch((error: unknown) => console.warn('camera preview did not start:', error));
-    },
+    [camera.status, tryon.status, showOriginalOnDrop],
+    ([c, t, original]) => setSource(sourceFor(c, t, original, { camera: video, result: tryon.resultVideo })),
     { immediate: true, flush: 'sync' },
   );
 }

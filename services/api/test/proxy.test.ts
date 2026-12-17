@@ -6,16 +6,16 @@ import { newTicketId, sealTicket, type Ticket } from '../src/ticket.ts';
 
 const SECRET = 's'.repeat(32);
 const GARMENT = 'https://cdn.example/g1.jpg';
-const config = loadConfig({ TICKET_SECRET: SECRET, XMAX_API_BASE: 'https://up.example/v1', GARMENT_URLS: GARMENT });
+const config = loadConfig({ TICKET_SECRET: SECRET, XMAX_API_BASE: 'https://up.example/v1', GARMENTS: `外套|${GARMENT}` });
 const NOW = 1_000_000;
 
 function memoryBook(exhaustAfter = Infinity) {
-  const sessions = new Map<string, { id: string | null; beats: number; closedAt?: number }>();
+  const sessions = new Map<string, { id: string | null; model?: string | null; beats: number; closedAt?: number }>();
   const book: SessionBook = {
     claim: (t) => (sessions.has(t.id) ? false : (sessions.set(t.id, { id: null, beats: 0 }), true)),
     unclaim: (t) => void sessions.delete(t.id),
-    bind: (t, id) => void (sessions.get(t.id)!.id = id),
-    owns: (t, id) => sessions.get(t.id)?.id === id,
+    bind: (t, id, model) => void Object.assign(sessions.get(t.id)!, { id, model }),
+    owns: (t, id, model) => sessions.get(t.id)?.id === id && (model === undefined || sessions.get(t.id)?.model === model),
     heartbeat: (t) => ({ exhausted: ++sessions.get(t.id)!.beats > exhaustAfter }),
     close: (t, _id, now) => void (sessions.get(t.id)!.closedAt = now),
   };
@@ -24,7 +24,7 @@ function memoryBook(exhaustAfter = Infinity) {
 
 type Seen = { url: string; method: string; headers: Record<string, string>; body: unknown };
 
-function upstream(reply: (call: Seen) => { status: number; body: unknown } | Error = () => ({ status: 200, body: { success: true, data: { sessionUid: 'sess-1' } } })) {
+function upstream(reply: (call: Seen) => { status: number; body: unknown } | Error = () => ({ status: 200, body: { success: true, data: { sessionUid: 'sess-1', modelUid: 'model-1' } } })) {
   const calls: Seen[] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {
     const call = { url, method: init.method!, headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(init.body as string) : undefined };
@@ -95,13 +95,16 @@ test('heartbeat, relay and close only for the session this ticket opened', async
   assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: { firstHeartbeatGraceSeconds: 601 } })).status, 400);
 });
 
-test('relay only tries on listed garments', async () => {
+test('relay only tries on listed garments, on the model instance Xmax gave this session', async () => {
   const { send, calls } = setup();
   await send(openSession);
-  const relay = (ref: string) => send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'x2.1', data: { params: { ref_image_path: ref } } } });
+  const relay = (ref: string, modelId = 'model-1') =>
+    send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId, data: { params: { ref_image_path: ref } } } });
   assert.equal((await relay('https://evil.example/x.jpg')).status, 400);
   assert.equal((await relay(GARMENT)).status, 200);
   assert.equal(calls.at(-1)!.url, 'https://up.example/v1/client-event/relay');
+  assert.equal((await relay(GARMENT, 'x2.1')).status, 400, 'the model name is not an instance id');
+  assert.equal((await relay(GARMENT, 'model-2')).status, 403);
   assert.equal(calls.length, 2);
 });
 

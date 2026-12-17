@@ -1,36 +1,72 @@
 import { describe, expect, it } from 'vitest';
-import { shallowRef, computed } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import type { Source } from '../compositor/compositor';
-import type { Camera, CameraStatus } from './camera';
-import { startCameraFeed } from './feed';
+import type { TryonStatus } from '../tryon/tryon';
+import type { CameraStatus } from './camera';
+import { startFeed } from './feed';
 
-function fakeCamera() {
-  const status = shallowRef<CameraStatus>({ kind: 'off' });
-  const camera: Camera = { status: computed(() => status.value), open: async () => {}, devices: async () => [], close: () => {} };
-  return { camera, status };
+const garment = { id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' };
+const stream = () => document.createElement('canvas').captureStream(1);
+const on: CameraStatus = { kind: 'on', stream: stream(), deviceId: 'cam-1', label: 'Integrated Camera' };
+const what = (s: Source | undefined) => (s?.kind === 'card' ? s.card : s?.kind);
+
+function setup() {
+  const cameraStatus = shallowRef<CameraStatus>({ kind: 'off' });
+  const tryonStatus = shallowRef<TryonStatus>({ kind: 'off' });
+  const showOriginalOnDrop = ref(false);
+  const video = document.createElement('video');
+  const resultVideo = document.createElement('video');
+  const shown: Source[] = [];
+  startFeed({
+    camera: { status: computed(() => cameraStatus.value) },
+    tryon: { status: tryonStatus, resultVideo },
+    showOriginalOnDrop, video, setSource: (s) => shown.push(s),
+  });
+  return { cameraStatus, tryonStatus, showOriginalOnDrop, video, resultVideo, last: () => shown.at(-1) };
 }
 
-const describeSource = (s: Source | undefined) => (s?.kind === 'card' ? s.card : s?.kind);
-
-describe('camera feed', () => {
-  it('shows the camera only while it is on; every other state takes the person off at once', () => {
-    const { camera, status } = fakeCamera();
-    const shown: Source[] = [];
-    startCameraFeed(camera, (s) => shown.push(s));
-    expect(describeSource(shown.at(-1))).toBe('paused');
-    status.value = { kind: 'opening' };
-    expect(describeSource(shown.at(-1))).toBe('connecting');
-    const stream = document.createElement('canvas').captureStream(1);
-    status.value = { kind: 'on', stream, deviceId: 'cam-1', label: 'Integrated Camera' };
-    const on = shown.at(-1);
-    expect(on?.kind).toBe('camera');
-    const video = on?.kind === 'camera' ? (on.picture as HTMLVideoElement) : null;
-    expect(video?.srcObject).toBe(stream);
+describe('output feed', () => {
+  it('shows the person only while the camera is on; every other camera state takes them off at once', () => {
+    const { cameraStatus, video, last } = setup();
+    expect(what(last())).toBe('paused');
+    cameraStatus.value = { kind: 'opening' };
+    expect(what(last())).toBe('connecting');
+    cameraStatus.value = on;
+    expect(last()).toEqual({ kind: 'camera', picture: video });
+    expect(video.srcObject).toBe(on.stream);
     for (const next of [{ kind: 'off' }, { kind: 'lost', label: 'x' }, { kind: 'failed', reason: 'busy' }] as CameraStatus[]) {
-      status.value = { kind: 'on', stream, deviceId: 'cam-1', label: 'Integrated Camera' };
-      status.value = next;
-      expect(describeSource(shown.at(-1)), next.kind).toBe('paused');
-      expect(video?.srcObject, next.kind).toBeNull();
+      cameraStatus.value = on;
+      cameraStatus.value = next;
+      expect(what(last()), next.kind).toBe('paused');
+      expect(video.srcObject, next.kind).toBeNull();
     }
+  });
+
+  it('try-on: connecting card before the first result, then the result', () => {
+    const { cameraStatus, tryonStatus, resultVideo, last } = setup();
+    cameraStatus.value = on;
+    tryonStatus.value = { kind: 'starting', garment };
+    expect(what(last())).toBe('connecting');
+    tryonStatus.value = { kind: 'on', garment, fresh: true };
+    expect(last()).toEqual({ kind: 'result', picture: resultVideo });
+  });
+
+  it('result stalls: paused card, or the camera picture only if the user agreed to it beforehand', () => {
+    const { cameraStatus, tryonStatus, showOriginalOnDrop, video, last } = setup();
+    cameraStatus.value = on;
+    tryonStatus.value = { kind: 'on', garment, fresh: false };
+    expect(what(last())).toBe('paused');
+    showOriginalOnDrop.value = true;
+    expect(last()).toEqual({ kind: 'camera', picture: video });
+  });
+
+  it('try-on off or failed shows the camera; camera off beats any try-on state', () => {
+    const { cameraStatus, tryonStatus, last } = setup();
+    cameraStatus.value = on;
+    tryonStatus.value = { kind: 'failed', message: 'x' };
+    expect(what(last())).toBe('camera');
+    tryonStatus.value = { kind: 'on', garment, fresh: true };
+    cameraStatus.value = { kind: 'off' };
+    expect(what(last())).toBe('paused');
   });
 });

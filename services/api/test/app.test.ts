@@ -12,7 +12,7 @@ const TEST_TICKET_KEY = 's'.repeat(32);
 const UPSTREAM = 'https://up.example/v1';
 const config = loadConfig({
   TICKET_SECRET: TEST_TICKET_KEY, XMAX_API_KEY: PERMANENT, XMAX_API_BASE: 'https://up.example/v1',
-  ALLOWED_ORIGINS: 'https://app.avtryon', GARMENT_URLS: 'https://cdn.example/g1.jpg',
+  ALLOWED_ORIGINS: 'https://app.avtryon', GARMENTS: '外套|https://cdn.example/g1.jpg',
 });
 
 // Fastify warns (level 40) on mistakes a client never sees, such as sending a reply twice; any warning fails the test.
@@ -30,7 +30,7 @@ function setup(balanceMs = 3_600_000) {
     calls.push({ method: init.method!, url, key: headers['X-Api-Key']! });
     const body = url.endsWith('/temporary-api-key')
       ? { data: { temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } }
-      : url.endsWith('/session') ? { success: true, data: { sessionUid: `sess-${++sessions}` } } : { success: true };
+      : url.endsWith('/session') ? { success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } } : { success: true };
     return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
   const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
@@ -109,6 +109,16 @@ test('one live session per account: paid sessions never overlap', async () => {
   assert.equal((await rt(app, second, 'POST', '/api/rt/session', { model: 'x2.1' })).statusCode, 200);
 });
 
+test('relay passes on the model instance Xmax gave the session, not on the model name', async () => {
+  const { app, account } = setup();
+  const { ticket } = await ticketFor(app, await signIn(app, account.inviteCode));
+  await rt(app, ticket, 'POST', '/api/rt/session', { model: 'x2.1' });
+  const relay = (modelId: string) => rt(app, ticket, 'POST', '/api/rt/client-event/relay', { sessionId: 'sess-1', modelId, data: { event: 'ping' } });
+  assert.equal((await relay('model-1')).statusCode, 200);
+  assert.equal((await relay('x2.1')).statusCode, 400);
+  assert.equal((await relay('model-2')).statusCode, 403);
+});
+
 test('a killed window costs only up to its last heartbeat', async () => {
   const { app, account, balance, tick } = setup();
   const auth = await signIn(app, account.inviteCode);
@@ -140,4 +150,18 @@ test('tickets are rate limited per account', async () => {
   const codes = [];
   for (let i = 0; i < 7; i += 1) codes.push((await ticketFor(app, auth)).res.statusCode);
   assert.deepEqual(codes, [200, 200, 200, 200, 200, 200, 429]);
+});
+
+test('garments only for a signed-in account', async () => {
+  const { app, account } = setup();
+  assert.equal((await app.inject({ method: 'GET', url: '/api/garments' })).statusCode, 401);
+  const res = await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: await signIn(app, account.inviteCode) } });
+  assert.deepEqual(res.json(), [{ id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' }]);
+});
+
+test('GARMENTS must be name|https-url', () => {
+  const base = { TICKET_SECRET: TEST_TICKET_KEY };
+  assert.throws(() => loadConfig({ ...base, GARMENTS: 'https://cdn.example/a.jpg' }), /GARMENTS item 1/);
+  assert.throws(() => loadConfig({ ...base, GARMENTS: '外套|http://cdn.example/a.jpg' }), /GARMENTS item 1/);
+  assert.equal(loadConfig({ ...base, GARMENTS: '甲|https://a.example/1.jpg,乙|https://a.example/2.jpg' }).garments[1]?.id, 'g2');
 });

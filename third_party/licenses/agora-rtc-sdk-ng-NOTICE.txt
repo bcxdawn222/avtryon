@@ -1,0 +1,10 @@
+Agora RTC SDK for Web (agora-rtc-sdk-ng) 4.24.8
+
+What the package states, quoted as published on npm:
+- package.json "license": "MIT"
+- file header of AgoraRTC_N-production.js: "AgoraWebSDK_N-v4.24.8-0-gf100be755-dirty Copyright AgoraInc."
+- package.json "homepage": https://api-ref.agora.io/en/voice-sdk/web/4.x/index.html
+
+The package ships no license text. avtryon includes it because the Xmax real-time SDK uses it to reach the cloud
+try-on service; its use of the Agora service follows Agora's terms. Distribution terms pending legal review
+(docs/compliance.md section 4).

@@ -1,0 +1,70 @@
+import { computed, ref } from 'vue';
+
+// The page's client for services/api: invite-code login, balance, garments, tickets. The login token is kept in
+// localStorage; a 401 on any call signs out.
+
+export type Me = { readonly name: string; readonly balanceMs: number };
+export type Garment = { readonly id: string; readonly name: string; readonly url: string };
+export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string };
+
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+const KEY = 'avtryon.login';
+
+/** A message for the user from anything thrown. */
+export function messageOf(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error && error.message ? error.message : '出错了，请重试';
+}
+
+export function createApi(
+  base: string = __API_BASE__,
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = localStorage,
+) {
+  const token = ref(storage.getItem(KEY));
+
+  function signOut(): void {
+    token.value = null;
+    storage.removeItem(KEY);
+  }
+
+  async function call<T>(method: 'GET' | 'POST', path: string, body?: object): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (token.value) headers.Authorization = `Bearer ${token.value}`;
+    if (body) headers['Content-Type'] = 'application/json';
+    let res: Response;
+    try {
+      res = await fetchImpl(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    } catch {
+      throw new ApiError(0, 'OFFLINE', '连不上 avtryon 服务，检查网络后再试');
+    }
+    const data = (await res.json().catch(() => null)) as { code?: string; message?: string } | null;
+    if (!res.ok) {
+      if (res.status === 401 && path !== '/login') signOut();
+      throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.message ?? `请求失败（${res.status}）`);
+    }
+    return data as T;
+  }
+
+  return {
+    signedIn: computed(() => token.value !== null),
+    async login(code: string): Promise<void> {
+      const { token: issued } = await call<{ token: string }>('POST', '/login', { code: code.trim() });
+      token.value = issued;
+      storage.setItem(KEY, issued);
+    },
+    me: () => call<Me>('GET', '/me'),
+    garments: () => call<Garment[]>('GET', '/garments'),
+    ticket: () => call<IssuedTicket>('POST', '/ticket'),
+    signOut,
+  };
+}
+
+export type Api = ReturnType<typeof createApi>;
+
+export const api = createApi();

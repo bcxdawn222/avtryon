@@ -44,11 +44,12 @@ export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
           ON CONFLICT (ticket_id) DO NOTHING`).run(ticket.id, ticket.accountId, now).changes === 1;
       }),
     unclaim: (ticket) => void db.prepare(`DELETE FROM session WHERE ticket_id = ? AND state = 'claimed'`).run(ticket.id),
-    bind: (ticket, sessionId, now) =>
-      void db.prepare(`UPDATE session SET state = 'open', xmax_session_id = ?, started_at = ?, last_beat_at = ?
-        WHERE ticket_id = ? AND state = 'claimed'`).run(sessionId, now, now, ticket.id),
-    owns: (ticket, sessionId) =>
-      Boolean(db.prepare(`SELECT 1 FROM session WHERE ticket_id = ? AND xmax_session_id = ? AND state = 'open'`).get(ticket.id, sessionId)),
+    bind: (ticket, sessionId, modelId, now) =>
+      void db.prepare(`UPDATE session SET state = 'open', xmax_session_id = ?, xmax_model_id = ?, started_at = ?, last_beat_at = ?
+        WHERE ticket_id = ? AND state = 'claimed'`).run(sessionId, modelId, now, now, ticket.id),
+    owns: (ticket, sessionId, modelId) =>
+      Boolean(db.prepare(`SELECT 1 FROM session WHERE ticket_id = ? AND xmax_session_id = ? AND state = 'open'
+        AND (? IS NULL OR xmax_model_id = ?)`).get(ticket.id, sessionId, modelId ?? null, modelId ?? null)),
     heartbeat: (ticket, _sessionId, now) => ({ exhausted: transaction(db, () => charge(ticket.id, now)) <= 0 }),
     close: (ticket, _sessionId, now) =>
       transaction(db, () => {

@@ -24,8 +24,10 @@ export interface SessionBook {
   claim(ticket: Ticket, now: number): boolean;
   /** Gives the slot back when creating the session failed. */
   unclaim(ticket: Ticket): void;
-  bind(ticket: Ticket, sessionId: string, now: number): void;
-  owns(ticket: Ticket, sessionId: string): boolean;
+  /** The session Xmax opened for this ticket, and the model instance it runs on (what the relay calls modelId). */
+  bind(ticket: Ticket, sessionId: string, modelId: string | null, now: number): void;
+  /** With a modelId, also that it is the instance this session runs on. */
+  owns(ticket: Ticket, sessionId: string, modelId?: string): boolean;
   heartbeat(ticket: Ticket, sessionId: string, now: number): { readonly exhausted: boolean };
   close(ticket: Ticket, sessionId: string, now: number): void;
 }
@@ -37,7 +39,13 @@ export type ForwarderDeps = {
   readonly now: () => number;
 };
 
-type Call = { readonly method: 'POST' | 'PUT' | 'DELETE'; readonly path: string; readonly body: unknown; readonly sessionId: string };
+type Call = {
+  readonly method: 'POST' | 'PUT' | 'DELETE';
+  readonly path: string;
+  readonly body: unknown;
+  readonly sessionId: string;
+  readonly modelId?: string;
+};
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const END_GRACE_MS = 60_000;
@@ -58,12 +66,16 @@ function plan(req: ProxyRequest, ticket: Ticket, config: Config): Call | ProxyRe
     case 'relay': {
       if (!hasOnly(body, ['sessionId', 'modelId', 'data'])) return BAD_REQUEST;
       const { sessionId, modelId, data } = body as Record<string, unknown>;
-      if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId) || modelId !== ticket.model || !isObject(data)) return BAD_REQUEST;
+      // modelId is the model instance Xmax put the session on (modelUid in the session response), not the model name.
+      // forward checks it against the ledger, which ties the session, and so its model, to this ticket.
+      if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId) || typeof modelId !== 'string' || !SESSION_ID.test(modelId) || !isObject(data)) {
+        return BAD_REQUEST;
+      }
       const params = data.params;
-      if (isObject(params) && 'ref_image_path' in params && !config.garmentUrls.includes(params.ref_image_path as string)) {
+      if (isObject(params) && 'ref_image_path' in params && !config.garments.some((g) => g.url === params.ref_image_path)) {
         return fail(400, 'INVALID_REF', '这件衣服不能试穿');
       }
-      return { method: 'POST', path: '/client-event/relay', body, sessionId };
+      return { method: 'POST', path: '/client-event/relay', body, sessionId, modelId };
     }
     case 'heartbeat':
     case 'close': {
@@ -84,6 +96,11 @@ function sessionIdOf(body: unknown): string | null {
   const data = isObject(body) && isObject(body.data) ? body.data : {};
   const id = data.sessionUid ?? data.sessionId ?? (isObject(body) ? body.sessionUid ?? body.sessionId : undefined);
   return typeof id === 'string' && SESSION_ID.test(id) ? id : null;
+}
+
+function modelIdOf(body: unknown): string | null {
+  const data = isObject(body) && isObject(body.data) ? body.data : {};
+  return typeof data.modelUid === 'string' && SESSION_ID.test(data.modelUid) ? data.modelUid : null;
 }
 
 export function createForwarder({ config, book, fetchImpl, now }: ForwarderDeps) {
@@ -108,7 +125,7 @@ export function createForwarder({ config, book, fetchImpl, now }: ForwarderDeps)
     if ('status' in call) return call;
     if (req.endpoint === 'session') {
       if (!book.claim(ticket, now())) return fail(409, 'SESSION_BOUND', '这张凭证已经建过会话');
-    } else if (!book.owns(ticket, call.sessionId)) {
+    } else if (!book.owns(ticket, call.sessionId, call.modelId)) {
       return fail(403, 'NOT_YOUR_SESSION', '没有权限');
     }
 
@@ -128,7 +145,7 @@ export function createForwarder({ config, book, fetchImpl, now }: ForwarderDeps)
 
     if (req.endpoint === 'session') {
       const id = ok ? sessionIdOf(parsed) : null;
-      if (id) book.bind(ticket, id, now());
+      if (id) book.bind(ticket, id, modelIdOf(parsed), now());
       else book.unclaim(ticket);
     } else if (req.endpoint === 'close') {
       book.close(ticket, call.sessionId, now());

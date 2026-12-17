@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 
 declare const __UI_VERSION__: string;
+/** services/api base URL, e.g. http://127.0.0.1:8310/api. */
+declare const __API_BASE__: string;
 
 declare module '*.vue' {
   import type { DefineComponent } from 'vue';
