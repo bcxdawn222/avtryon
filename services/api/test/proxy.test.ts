@@ -37,13 +37,26 @@ function upstream(reply: (call: Seen) => { status: number; body: unknown } | Err
   return { fetchImpl, calls };
 }
 
-function setup(options: { exhaustAfter?: number; reply?: Parameters<typeof upstream>[0]; expiresAt?: number; refHash?: string } = {}) {
+function setup(options: {
+  exhaustAfter?: number;
+  reply?: Parameters<typeof upstream>[0];
+  expiresAt?: number;
+  refHash?: string;
+  accountId?: number;
+  garmentAllowed?: (accountId: number, url: string) => boolean;
+} = {}) {
   const { book, sessions } = memoryBook(options.exhaustAfter);
   const up = upstream(options.reply);
   let now = NOW;
-  const forward = createForwarder({ config, book, fetchImpl: up.fetchImpl, now: () => now });
+  const forward = createForwarder({
+    config,
+    book,
+    fetchImpl: up.fetchImpl,
+    now: () => now,
+    garmentAllowed: options.garmentAllowed ?? (() => false),
+  });
   const ticket: Ticket = {
-    key: 'tk-raw-temporary', accountId: 1, expiresAt: options.expiresAt ?? NOW + 60_000, model: 'x2.1', id: newTicketId(),
+    key: 'tk-raw-temporary', accountId: options.accountId ?? 1, expiresAt: options.expiresAt ?? NOW + 60_000, model: 'x2.1', id: newTicketId(),
     scope: options.refHash ? 'character' : 'tryon', refHash: options.refHash ?? null,
   };
   const token = sealTicket(SECRET, ticket);
@@ -128,6 +141,34 @@ test('a try-on ticket cannot relay a character picture', async () => {
   await send(openSession);
   const res = await send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: 'https://b.cos.ap-shanghai.myqcloud.com/u/mine.png' } } } });
   assert.equal(res.status, 400);
+});
+
+test('a try-on ticket relays garments approved by garmentAllowed for its own account only', async () => {
+  const OWN = 'https://b.cos.ap-shanghai.myqcloud.com/u/own-garment.jpg';
+  const OTHER = 'https://b.cos.ap-shanghai.myqcloud.com/u/other-garment.jpg';
+  const checked: Array<[number, string]> = [];
+  const garmentAllowed = (accountId: number, url: string) => {
+    checked.push([accountId, url]);
+    return accountId === 42 && url === OWN;
+  };
+  const { send, calls } = setup({ accountId: 42, garmentAllowed });
+  await send(openSession);
+  const relay = (ref: string) => send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: ref } } } });
+  assert.equal((await relay(OWN)).status, 200);
+  assert.equal((await relay(OTHER)).status, 400);
+  assert.equal((await relay(GARMENT)).status, 200);
+  assert.deepEqual(checked, [[42, OWN], [42, OTHER]]);
+  assert.equal(calls.length, 3);
+
+  const wrongAccount = setup({ accountId: 7, garmentAllowed });
+  await wrongAccount.send(openSession);
+  const denied = await wrongAccount.send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: OWN } } } });
+  assert.equal(denied.status, 400);
+
+  const charCtx = setup({ accountId: 42, refHash: sha256Hex('https://b.cos.ap-shanghai.myqcloud.com/u/char.png'), garmentAllowed: () => true });
+  await charCtx.send(openSession);
+  const charRelay = await charCtx.send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: OWN } } } });
+  assert.equal(charRelay.status, 400);
 });
 
 test('close is recorded even when upstream fails, and works in the grace after expiry', async () => {

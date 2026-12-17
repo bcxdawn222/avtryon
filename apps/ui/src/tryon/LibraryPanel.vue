@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import CharacterUpload from './CharacterUpload.vue';
-import { api, type Character } from './api';
-import { added, characters, choose, chosen, garments, me, mineLook, problem, refresh, remove, signIn, signOut } from './library';
+import GarmentUpload from './GarmentUpload.vue';
+import { api, type Character, type Garment } from './api';
+import {
+  added, addedGarment, characters, choose, chosen, garments, me, mineLook, problem, refresh, remove, removeGarment, signIn, signOut, updateGarment,
+} from './library';
 import { garmentLook, type Look } from './look';
 
 // Left column, after New Live's material library: sign-in, one tab per kind of look, and local upload.
@@ -21,10 +24,13 @@ const EMPTY: Record<Tab, string> = {
 
 const tab = ref<Tab>('garments');
 const code = ref('');
-const uploading = ref(false);
+const uploading = ref<'garment' | 'character' | null>(null);
+const editingId = ref<string | null>(null);
+const editingName = ref('');
+const savingName = ref(false);
 const minutesLeft = computed(() => (me.value ? Math.max(0, Math.floor(me.value.balanceMs / 60_000)) : 0));
-const shown = computed<{ look: Look; character?: Character }[]>(() => {
-  if (tab.value === 'garments') return garments.value.map((g) => ({ look: garmentLook(g) }));
+const shown = computed<{ look: Look; character?: Character; garment?: Garment }[]>(() => {
+  if (tab.value === 'garments') return garments.value.map((g) => ({ look: garmentLook(g), garment: g }));
   if (tab.value === 'mine') return characters.value.map((c) => ({ look: mineLook(c), character: c }));
   return [];
 });
@@ -34,13 +40,54 @@ async function login(): Promise<void> {
   if (api.signedIn.value) code.value = '';
 }
 
+function openUpload(): void {
+  if (tab.value === 'garments') uploading.value = 'garment';
+  else if (tab.value === 'mine') uploading.value = 'character';
+}
+
 function uploaded(c: Character): void {
   added(c);
   tab.value = 'mine';
 }
 
+async function uploadedGarment(g: Garment): Promise<void> {
+  await addedGarment(g);
+  tab.value = 'garments';
+}
+
 async function drop(c: Character): Promise<void> {
   if (window.confirm('从列表里删掉这张人物图？')) await remove(c);
+}
+
+async function dropGarment(g: Garment): Promise<void> {
+  if (!window.confirm(`从列表里删掉「${g.name}」？`)) return;
+  if (editingId.value === g.id) editingId.value = null;
+  await removeGarment(g);
+}
+
+function startRename(g: Garment): void {
+  editingId.value = g.id;
+  editingName.value = g.name;
+}
+
+function cancelRename(): void {
+  editingId.value = null;
+  editingName.value = '';
+}
+
+async function saveRename(g: Garment): Promise<void> {
+  const next = editingName.value.trim();
+  if (!next || savingName.value) return;
+  if (next === g.name) {
+    cancelRename();
+    return;
+  }
+  savingName.value = true;
+  try {
+    if (await updateGarment(g, { name: next })) cancelRename();
+  } finally {
+    savingName.value = false;
+  }
 }
 
 onMounted(refresh);
@@ -65,7 +112,7 @@ onMounted(refresh);
       </template>
     </div>
     <div class="tabs" role="tablist" aria-label="素材分类">
-      <button v-for="t in TABS" :key="t.id" role="tab" type="button" :aria-selected="tab === t.id" :class="{ on: tab === t.id }" @click="tab = t.id">
+      <button v-for="t in TABS" :key="t.id" role="tab" type="button" :aria-selected="tab === t.id" :class="{ on: tab === t.id }" @click="tab = t.id; cancelRename()">
         {{ t.label }}
       </button>
     </div>
@@ -93,6 +140,17 @@ onMounted(refresh);
             <span class="look-name" :title="item.look.name">{{ item.look.name }}</span>
           </button>
           <button v-if="item.character" class="look-remove" type="button" :aria-label="`删除${item.look.name}`" @click="drop(item.character)">删除</button>
+          <template v-else-if="item.garment?.mine">
+            <button class="look-remove" type="button" :aria-label="`删除${item.look.name}`" @click="dropGarment(item.garment)">删除</button>
+            <button class="look-rename" type="button" :aria-label="`改名${item.look.name}`" @click="startRename(item.garment)">改名</button>
+            <form v-if="editingId === item.garment.id" class="look-edit" @submit.prevent="saveRename(item.garment)">
+              <input v-model="editingName" type="text" maxlength="30" aria-label="修改衣服名字" @keydown.esc="cancelRename" />
+              <div class="look-edit-actions">
+                <button type="submit" :disabled="!editingName.trim() || savingName">保存</button>
+                <button type="button" @click="cancelRename">取消</button>
+              </div>
+            </form>
+          </template>
         </div>
         <div v-if="shown.length === 0" class="empty-state">
           <div class="empty-icon" aria-hidden="true">
@@ -112,7 +170,7 @@ onMounted(refresh);
       </template>
     </div>
     <footer>
-      <button class="secondary" type="button" :disabled="!api.signedIn.value" @click="uploading = true">
+      <button class="secondary" type="button" :disabled="!api.signedIn.value || tab === 'library'" @click="openUpload">
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 16V4" />
           <path d="m7 9 5-5 5 5" />
@@ -129,7 +187,8 @@ onMounted(refresh);
       </button>
     </footer>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <CharacterUpload v-if="uploading" @close="uploading = false" @uploaded="uploaded" />
+    <GarmentUpload v-if="uploading === 'garment'" @close="uploading = null" @uploaded="uploadedGarment" />
+    <CharacterUpload v-if="uploading === 'character'" @close="uploading = null" @uploaded="uploaded" />
   </aside>
 </template>
 
@@ -458,9 +517,9 @@ onMounted(refresh);
   background: rgba(255, 255, 255, 0.08);
 }
 
-.library .look-remove {
+.library .look-remove,
+.library .look-rename {
   position: absolute;
-  top: 6px;
   right: 6px;
   display: inline-flex;
   align-items: center;
@@ -477,12 +536,16 @@ onMounted(refresh);
   backdrop-filter: blur(4px);
   transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
-
-.library .look-remove:hover:not(:disabled) {
-  background: var(--danger-bg);
-  border-color: transparent;
-  color: var(--danger-text);
-}
+.library .look-remove { top: 6px; }
+.library .look-rename { top: 30px; }
+.library .look-remove:hover:not(:disabled) { background: var(--danger-bg); border-color: transparent; color: var(--danger-text); }
+.library .look-rename:hover:not(:disabled) { background: var(--bg-surface-active); border-color: var(--border-strong); }
+.library .look-edit { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel); }
+.library .look-edit input { width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--border-default); border-radius: var(--radius-xs); background: var(--bg-app); color: var(--text-primary); font: inherit; font-size: 12px; }
+.library .look-edit-actions { display: flex; gap: 4px; }
+.library .look-edit-actions button { flex: 1; padding: 3px 4px; border: 1px solid var(--border-default); border-radius: var(--radius-xs); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 11px; cursor: pointer; }
+.library .look-edit-actions button:hover:not(:disabled) { background: var(--bg-surface-hover); }
+.library .look-edit-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .library footer {
   display: flex;

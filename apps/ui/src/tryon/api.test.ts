@@ -62,6 +62,41 @@ describe('api client', () => {
     await expect(expired.usage()).rejects.toMatchObject({ status: 401 });
     expect(expired.signedIn.value).toBe(false);
   });
+
+  it('uploadGarment, updateGarment, and removeGarment send the expected requests and sign out on 401', async () => {
+    const storage = memory();
+    storage.setItem('avtryon.login', 'tok');
+    const created = { id: 'm1', name: '白衬衫', url: 'https://cos.test/m1.png', kind: 'top' as const, mine: true };
+    const updated = { ...created, name: '真丝衬衫', kind: 'dress' as const };
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') return json(200, created);
+      if (init?.method === 'PATCH') return json(200, updated);
+      return json(200, { ok: true });
+    });
+    const api = createApi('http://api.test/api', fetchImpl, storage);
+
+    const blob = new Blob(['png-bytes'], { type: 'image/png' });
+    expect(await api.uploadGarment(blob, '白衬衫', 'top')).toEqual(created);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(`http://api.test/api/garments?name=${encodeURIComponent('白衬衫')}&kind=top`);
+    expect(fetchImpl.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(fetchImpl.mock.calls[0]?.[1]?.body).toBe(blob);
+    expect(fetchImpl.mock.calls[0]?.[1]?.headers).toEqual({ Authorization: 'Bearer tok', 'Content-Type': 'image/png' });
+
+    expect(await api.updateGarment('m1', { name: '真丝衬衫', kind: 'dress' })).toEqual(updated);
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('http://api.test/api/garments/m1');
+    expect(fetchImpl.mock.calls[1]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))).toEqual({ name: '真丝衬衫', kind: 'dress' });
+    expect(fetchImpl.mock.calls[1]?.[1]?.headers).toEqual({ Authorization: 'Bearer tok', 'Content-Type': 'application/json' });
+
+    expect(await api.removeGarment('m1')).toEqual({ ok: true });
+    expect(fetchImpl.mock.calls[2]?.[0]).toBe('http://api.test/api/garments/m1');
+    expect(fetchImpl.mock.calls[2]?.[1]?.method).toBe('DELETE');
+    expect(fetchImpl.mock.calls[2]?.[1]?.headers).toEqual({ Authorization: 'Bearer tok' });
+
+    const expired = createApi('http://api.test/api', async () => json(401, { code: 'NOT_SIGNED_IN', message: '请先登录' }), storage);
+    await expect(expired.removeGarment('m1')).rejects.toMatchObject({ status: 401 });
+    expect(expired.signedIn.value).toBe(false);
+  });
 });
 
 describe('formatDuration', () => {

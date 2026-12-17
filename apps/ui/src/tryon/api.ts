@@ -6,7 +6,14 @@ import { computed, ref } from 'vue';
 export type Me = { readonly name: string; readonly balanceMs: number };
 export type UsageSession = { readonly startedAt: number; readonly chargedMs: number; readonly state: 'open' | 'closed' };
 export type Usage = { readonly balanceMs: number; readonly sessions: readonly UsageSession[] };
-export type Garment = { readonly id: string; readonly name: string; readonly url: string };
+export type GarmentKind = 'top' | 'bottom' | 'dress';
+export type Garment = {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly kind?: GarmentKind;
+  readonly mine?: boolean;
+};
 export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string; readonly scope?: 'tryon' | 'character' };
 export type Character = { readonly id: number; readonly url: string; readonly createdAt: number };
 /** What each picture is confirmed against before upload (compliance section 6); the version goes with the upload. */
@@ -53,7 +60,7 @@ export function createApi(
   }
 
   // A Blob is sent as itself (a picture); any other body as JSON.
-  async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: object | Blob): Promise<T> {
+  async function call<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: object | Blob): Promise<T> {
     const headers: Record<string, string> = {};
     if (token.value) headers.Authorization = `Bearer ${token.value}`;
     if (body instanceof Blob) headers['Content-Type'] = body.type;
@@ -85,6 +92,11 @@ export function createApi(
     me: () => call<Me>('GET', '/me'),
     usage: () => call<Usage>('GET', '/me/usage'),
     garments: () => call<Garment[]>('GET', '/garments'),
+    uploadGarment: (file: Blob, name: string, kind: GarmentKind) =>
+      call<Garment>('POST', `/garments?name=${encodeURIComponent(name)}&kind=${encodeURIComponent(kind)}`, file),
+    updateGarment: (id: string, patch: { readonly name?: string; readonly kind?: GarmentKind }) =>
+      call<Garment>('PATCH', `/garments/${encodeURIComponent(id)}`, patch),
+    removeGarment: (id: string) => call<{ ok: true }>('DELETE', `/garments/${encodeURIComponent(id)}`),
     statement: () => call<Statement>('GET', '/characters/statement'),
     characters: () => call<Character[]>('GET', '/characters'),
     /** Only after the person confirmed this picture against this statement version. */
