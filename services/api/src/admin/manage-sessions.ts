@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { revokeSession } from '../book.ts';
+import { revokeSession, sweepStaleSessions } from '../book.ts';
 import type { Db } from '../db.ts';
 import { adminFail, type AdminContext } from './context.ts';
 import type { SessionList, SessionRow } from './contract.ts';
@@ -49,6 +49,7 @@ export function registerSessionRoutes(app: FastifyInstance, ctx: AdminContext): 
   const guarded = { preHandler: ctx.requireAdmin };
 
   app.get('/api/admin/sessions', guarded, async (): Promise<SessionList> => {
+    sweepStaleSessions(ctx.db, ctx.now());
     const live = (dbLiveSessions(ctx.db)).map(toSessionRow);
     const recent = (ctx.db.prepare(`${SESSION_SELECT}
       ORDER BY COALESCE(s.started_at, s.claimed_at) DESC, s.rowid DESC LIMIT ?`).all(RECENT_LIMIT) as RawSessionRow[]).map(toSessionRow);

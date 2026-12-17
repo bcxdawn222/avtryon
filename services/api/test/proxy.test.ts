@@ -11,14 +11,29 @@ const config = loadConfig({ TICKET_SECRET: SECRET, XMAX_API_BASE: 'https://up.ex
 const NOW = 1_000_000;
 
 function memoryBook(exhaustAfter = Infinity) {
-  const sessions = new Map<string, { id: string | null; model?: string | null; beats: number; closedAt?: number }>();
+  const sessions = new Map<string, { id: string | null; model?: string | null; beats: number; closedAt?: number; revoked?: boolean }>();
   const book: SessionBook = {
     claim: (t) => (sessions.has(t.id) ? false : (sessions.set(t.id, { id: null, beats: 0 }), true)),
     unclaim: (t) => void sessions.delete(t.id),
-    bind: (t, id, model) => void Object.assign(sessions.get(t.id)!, { id, model }),
-    owns: (t, id, model) => sessions.get(t.id)?.id === id && (model === undefined || sessions.get(t.id)?.model === model),
+    bind: (t, id, model) => {
+      const s = sessions.get(t.id);
+      if (!s || s.closedAt !== undefined || s.revoked) return false;
+      Object.assign(s, { id, model });
+      return true;
+    },
+    owns: (t, id, model) => {
+      const s = sessions.get(t.id);
+      return Boolean(s && !s.revoked && s.closedAt === undefined && s.id === id && (model === undefined || s.model === model));
+    },
+    revoked: (t, id, model) => {
+      const s = sessions.get(t.id);
+      return Boolean(s && s.revoked && s.id === id && (model === undefined || s.model === model));
+    },
     heartbeat: (t) => ({ exhausted: ++sessions.get(t.id)!.beats > exhaustAfter }),
-    close: (t, _id, now) => void (sessions.get(t.id)!.closedAt = now),
+    close: (t, _id, now) => {
+      const s = sessions.get(t.id);
+      if (s && s.closedAt === undefined) s.closedAt = now;
+    },
   };
   return { book, sessions };
 }
@@ -192,4 +207,85 @@ test('config refuses keys above the plan cap', () => {
   assert.throws(() => loadConfig({ TICKET_SECRET: SECRET, XMAX_KEY_EXPIRE_SECONDS: '901' }), /above 900/);
   assert.throws(() => loadConfig({ TICKET_SECRET: SECRET, XMAX_KEY_POINTS_LIMIT: '601' }), /above 600/);
   assert.throws(() => loadConfig({ TICKET_SECRET: 'short' }), /TICKET_SECRET/);
+});
+
+test('revoked cleanup: success/404 once stops further DELETEs; failures retry up to 3 tries; non-owner sends 0 calls', async () => {
+  let deleteStatus = 200;
+  const { send, calls, sessions, ticket } = setup({
+    reply: (c) => (c.method === 'DELETE'
+      ? { status: deleteStatus, body: {} }
+      : { status: 200, body: { success: true, data: { sessionUid: 'sess-1', modelUid: 'model-1' } } }),
+  });
+  await send(openSession);
+  sessions.get(ticket.id)!.revoked = true;
+
+  // Non-owner ticket causes zero upstream calls
+  const otherToken = sealTicket(SECRET, { ...ticket, id: newTicketId(), accountId: 99 });
+  const before = calls.length;
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined }, otherToken)).status, 403);
+  assert.equal(calls.length, before);
+
+  // First heartbeat gets 200 DELETE and marks cleaned; subsequent heartbeat and relay send 0 DELETEs
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined })).status, 403);
+  assert.equal(calls.filter((c) => c.method === 'DELETE').length, 1);
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined })).status, 403);
+  assert.equal((await send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1', data: { event: 'ping' } } })).status, 403);
+  assert.equal(calls.filter((c) => c.method === 'DELETE').length, 1);
+
+  // 404 also counts as confirmed cleaned
+  deleteStatus = 404;
+  const s404 = setup({
+    reply: (c) => (c.method === 'DELETE'
+      ? { status: deleteStatus, body: {} }
+      : { status: 200, body: { success: true, data: { sessionUid: 'sess-404', modelUid: 'model-1' } } }),
+  });
+  await s404.send(openSession);
+  s404.sessions.get(s404.ticket.id)!.revoked = true;
+  assert.equal((await s404.send({ endpoint: 'heartbeat', sessionId: 'sess-404', body: undefined })).status, 403);
+  assert.equal((await s404.send({ endpoint: 'heartbeat', sessionId: 'sess-404', body: undefined })).status, 403);
+  assert.equal(s404.calls.filter((c) => c.method === 'DELETE').length, 1);
+
+  // Failures retry up to 3 times total, then stop
+  let attempt = 0;
+  const failing = setup({
+    reply: (c) => {
+      if (c.method !== 'DELETE') return { status: 200, body: { success: true, data: { sessionUid: 'sess-fail', modelUid: 'model-1' } } };
+      attempt += 1;
+      return attempt === 1 ? new Error('timeout') : { status: 500, body: {} };
+    },
+  });
+  await failing.send(openSession);
+  failing.sessions.get(failing.ticket.id)!.revoked = true;
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal((await failing.send({ endpoint: 'heartbeat', sessionId: 'sess-fail', body: undefined })).status, 403);
+  }
+  assert.equal(failing.calls.filter((c) => c.method === 'DELETE').length, 3);
+});
+
+test('concurrent revoked heartbeats share a single in-flight upstream DELETE', async () => {
+  const { book, sessions } = memoryBook();
+  const calls: string[] = [];
+  let releaseDelete!: () => void;
+  const deleteGate = new Promise<void>((r) => (releaseDelete = r));
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push(`${init.method} ${url}`);
+    if (init.method === 'DELETE') {
+      await deleteGate;
+      return new Response('{}', { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: true, data: { sessionUid: 'sess-c', modelUid: 'model-c' } }), { status: 200 });
+  }) as typeof fetch;
+  const forward = createForwarder({ config, book, fetchImpl, now: () => NOW, garmentAllowed: () => false });
+  const ticket: Ticket = { key: 'tk-raw', accountId: 1, expiresAt: NOW + 60_000, model: 'x2.1', id: newTicketId(), scope: 'tryon', refHash: null };
+  const token = sealTicket(SECRET, ticket);
+  await forward({ endpoint: 'session', token, body: { model: 'x2.1' } });
+  sessions.get(ticket.id)!.revoked = true;
+
+  const p1 = forward({ endpoint: 'heartbeat', token, sessionId: 'sess-c', body: undefined });
+  const p2 = forward({ endpoint: 'heartbeat', token, sessionId: 'sess-c', body: undefined });
+  const p3 = forward({ endpoint: 'relay', token, body: { sessionId: 'sess-c', modelId: 'model-c', data: { event: 'ping' } } });
+  releaseDelete();
+  const results = await Promise.all([p1, p2, p3]);
+  assert.deepEqual(results.map((r) => r.status), [403, 403, 403]);
+  assert.equal(calls.filter((c) => c.startsWith('DELETE ')).length, 1);
 });

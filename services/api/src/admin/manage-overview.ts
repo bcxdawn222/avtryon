@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
+import { sweepStaleSessions } from '../book.ts';
 import type { Db } from '../db.ts';
 import { adminFail, type AdminContext, type AuditDetail } from './context.ts';
 import type { AuditAction, AuditEntry, Overview, Settings } from './contract.ts';
 import { parsePositiveInt } from './manage-accounts.ts';
-import { computePointsRate, POINTS_HISTORY_7D_MS, POINTS_WINDOW_24H_MS, samplePoints, type PointsPoint } from './points.ts';
+import {
+  computePointsRate, POINTS_FRESH_MS, POINTS_HISTORY_7D_MS, POINTS_WINDOW_24H_MS, samplePoints, type PointsPoint,
+} from './points.ts';
 
 const AUDIT_MAX_LIMIT = 500;
 const AUDIT_DEFAULT_LIMIT = 200;
@@ -78,10 +81,12 @@ export function registerOverviewRoutes(app: FastifyInstance, ctx: AdminContext):
   const guarded = { preHandler: ctx.requireAdmin };
 
   app.get('/api/admin/overview', guarded, async (): Promise<Overview> => {
+    const nowMs = ctx.now();
+    sweepStaleSessions(ctx.db, nowMs);
     const latest = ctx.db.prepare('SELECT at, balance FROM points_snapshot ORDER BY at DESC LIMIT 1')
       .get() as PointsPoint | undefined;
-    const pointsBalance = latest ? latest.balance : await samplePoints(ctx);
-    const nowMs = ctx.now();
+    const fresh = latest !== undefined && nowMs - latest.at >= 0 && nowMs - latest.at < POINTS_FRESH_MS;
+    const pointsBalance = fresh ? latest.balance : await samplePoints(ctx);
     const pointsHistory = ctx.db.prepare('SELECT at, balance FROM points_snapshot WHERE at >= ? ORDER BY at ASC')
       .all(nowMs - POINTS_HISTORY_7D_MS) as PointsPoint[];
     const last24h = pointsHistory.filter((p) => p.at >= nowMs - POINTS_WINDOW_24H_MS);

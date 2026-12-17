@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { createAccount, resetInvite } from '../accounts.ts';
-import { revokeAccountSessions } from '../book.ts';
+import { revokeAccountSessions, sweepStaleSessions } from '../book.ts';
 import { transaction, type Db } from '../db.ts';
 import { adminFail, type AdminContext, type AuditDetail } from './context.ts';
 import { LIMITS, type AccountRow, type CreatedAccount, type ResetInvite } from './contract.ts';
@@ -63,6 +63,7 @@ export function registerAccountRoutes(app: FastifyInstance, ctx: AdminContext): 
   const guarded = { preHandler: ctx.requireAdmin };
 
   app.get('/api/admin/accounts', guarded, async (): Promise<AccountRow[]> => {
+    sweepStaleSessions(ctx.db, ctx.now());
     const rows = ctx.db.prepare(`${ACCOUNT_SELECT} ORDER BY a.id DESC`).all() as RawAccountRow[];
     return rows.map(toAccountRow);
   });
@@ -198,6 +199,7 @@ export function registerAccountRoutes(app: FastifyInstance, ctx: AdminContext): 
     if (id === null) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
     const exists = ctx.db.prepare('SELECT 1 FROM account WHERE id = ?').get(id);
     if (!exists) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
+    sweepStaleSessions(ctx.db, ctx.now());
     return sessionsForAccount(ctx.db, id);
   });
 }

@@ -10,6 +10,13 @@ export const STALE_MS = 90_000;
 
 type Row = { account_id: number; state: string; last_beat_at: number | null };
 
+/** Closes open sessions silent for > STALE_MS at their last heartbeat, and drops stale unclaimed rows. */
+export function sweepStaleSessions(db: Db, now: number): void {
+  db.prepare(`UPDATE session SET state = 'closed', closed_at = last_beat_at
+    WHERE state = 'open' AND last_beat_at < ?`).run(now - STALE_MS);
+  db.prepare(`DELETE FROM session WHERE state = 'claimed' AND claimed_at < ?`).run(now - STALE_MS);
+}
+
 /** Charges the time since the last beat; returns the balance left. Must run inside a transaction. */
 function chargeSession(db: Db, ticketId: string, now: number): number {
   const r = db.prepare('SELECT account_id, state, last_beat_at FROM session WHERE ticket_id = ?').get(ticketId) as Row | undefined;
@@ -21,9 +28,10 @@ function chargeSession(db: Db, ticketId: string, now: number): number {
   return left.balance_ms;
 }
 
-/** Revokes one live session, settling its charged time just like close. */
+/** Revokes one live session, settling its charged time just like close. Sweeps stale sessions first. */
 export function revokeSession(db: Db, ticketId: string, now: number): 'revoked' | 'not_found' | 'already_closed' {
   return transaction(db, () => {
+    sweepStaleSessions(db, now);
     const r = db.prepare('SELECT state, revoked_at FROM session WHERE ticket_id = ?')
       .get(ticketId) as { state: string; revoked_at: number | null } | undefined;
     if (!r) return 'not_found';
@@ -34,8 +42,9 @@ export function revokeSession(db: Db, ticketId: string, now: number): 'revoked' 
   });
 }
 
-/** Revokes and settles every live session of an account. Must run inside a transaction. */
+/** Revokes and settles every live session of an account. Sweeps stale sessions first. Must run inside a transaction. */
 export function revokeAccountSessions(db: Db, accountId: number, now: number): string[] {
+  sweepStaleSessions(db, now);
   const rows = db.prepare(`SELECT ticket_id FROM session WHERE account_id = ? AND state IN ('claimed', 'open') AND revoked_at IS NULL`)
     .all(accountId) as { ticket_id: string }[];
   for (const r of rows) {
@@ -46,11 +55,7 @@ export function revokeAccountSessions(db: Db, accountId: number, now: number): s
 }
 
 export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
-  function sweep(now: number): void {
-    db.prepare(`UPDATE session SET state = 'closed', closed_at = last_beat_at
-      WHERE state = 'open' AND last_beat_at < ?`).run(now - STALE_MS);
-    db.prepare(`DELETE FROM session WHERE state = 'claimed' AND claimed_at < ?`).run(now - STALE_MS);
-  }
+  const sweep = (now: number) => sweepStaleSessions(db, now);
 
   return {
     sweep,
@@ -68,8 +73,17 @@ export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
       }),
     unclaim: (ticket) => void db.prepare(`DELETE FROM session WHERE ticket_id = ? AND state = 'claimed'`).run(ticket.id),
     bind: (ticket, sessionId, modelId, now) =>
-      void db.prepare(`UPDATE session SET state = 'open', xmax_session_id = ?, xmax_model_id = ?, started_at = ?, last_beat_at = ?
-        WHERE ticket_id = ? AND state = 'claimed'`).run(sessionId, modelId, now, now, ticket.id),
+      transaction(db, () => {
+        const account = db.prepare('SELECT disabled_at FROM account WHERE id = ?')
+          .get(ticket.accountId) as { disabled_at: number | null } | undefined;
+        if (!account || account.disabled_at !== null) {
+          db.prepare(`UPDATE session SET state = 'closed', closed_at = COALESCE(closed_at, ?), revoked_at = COALESCE(revoked_at, ?)
+            WHERE ticket_id = ? AND state = 'claimed'`).run(now, now, ticket.id);
+          return false;
+        }
+        return db.prepare(`UPDATE session SET state = 'open', xmax_session_id = ?, xmax_model_id = ?, started_at = ?, last_beat_at = ?
+          WHERE ticket_id = ? AND state = 'claimed' AND revoked_at IS NULL`).run(sessionId, modelId, now, now, ticket.id).changes === 1;
+      }),
     owns: (ticket, sessionId, modelId) =>
       Boolean(db.prepare(`SELECT 1 FROM session WHERE ticket_id = ? AND xmax_session_id = ? AND state = 'open' AND revoked_at IS NULL
         AND (? IS NULL OR xmax_model_id = ?)`).get(ticket.id, sessionId, modelId ?? null, modelId ?? null)),

@@ -11,6 +11,7 @@ import type {
 import { registerManage } from '../src/admin/manage.ts';
 import { computePointsRate, samplePoints } from '../src/admin/points.ts';
 import { buildApp } from '../src/app.ts';
+import { STALE_MS } from '../src/book.ts';
 import { markUploaded, recordImage } from '../src/character.ts';
 import { loadConfig, type Config } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
@@ -43,7 +44,14 @@ const makeConfig = (overrides: Record<string, string | undefined> = {}): Config 
   ...overrides,
 });
 
-function setup(options: { config?: Config; cosDown?: boolean; pointsBalance?: number | string | null; rejectAdmin?: boolean } = {}) {
+function setup(options: {
+  config?: Config;
+  cosDown?: boolean;
+  pointsBalance?: number | string | null;
+  pointsStatus?: number;
+  rejectAdmin?: boolean;
+  onSessionCreate?: () => Promise<void>;
+} = {}) {
   const config = options.config ?? makeConfig();
   const db = openDb(':memory:');
   let now = new Date(2026, 11, 17, 14, 0, 0).getTime();
@@ -53,7 +61,7 @@ function setup(options: { config?: Config; cosDown?: boolean; pointsBalance?: nu
     calls.push({ method: init.method!, url, headers: (init.headers ?? {}) as Record<string, string>, body: init.body });
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     if (url.endsWith('/points/balance')) {
-      if (options.pointsBalance === null) return new Response('boom', { status: 502 });
+      if (options.pointsBalance === null) return new Response('boom', { status: options.pointsStatus ?? 502 });
       return json({ success: true, data: { currentBalance: options.pointsBalance ?? '1200.5' } });
     }
     if (url.endsWith('/cos/sts')) {
@@ -61,7 +69,10 @@ function setup(options: { config?: Config; cosDown?: boolean; pointsBalance?: nu
     }
     if (url.startsWith(`https://${COS_HOST}/`)) return new Response(null, { status: options.cosDown ? 403 : 200 });
     if (url.endsWith('/temporary-api-key')) return json({ data: { temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } });
-    if (url.endsWith('/session')) return json({ success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } });
+    if (url.endsWith('/session')) {
+      if (options.onSessionCreate) await options.onSessionCreate();
+      return json({ success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } });
+    }
     return json({ success: true });
   }) as typeof fetch;
 
@@ -243,10 +254,12 @@ test('sessions: list live & recent, revoke settles time, next heartbeat and rela
   assert.deepEqual(beat.json(), { success: false, code: 'SESSION_REVOKED', message: '管理员已停止这次实时生成' });
   assert.equal(`${calls.at(-1)!.method} ${calls.at(-1)!.url} ${calls.at(-1)!.headers['X-Api-Key']}`, `DELETE ${UPSTREAM}/session/sess-1 ${TEMPORARY}`);
 
+  // Already confirmed cleaned on first 200 DELETE: subsequent relay gets 403 without another upstream DELETE
+  const deleteCount = calls.filter((c) => c.method === 'DELETE').length;
   const relayRes = await rt(app, ticket, 'POST', '/api/rt/client-event/relay', { sessionId: 'sess-1', modelId: 'model-1', data: { event: 'ping' } });
   assert.equal(relayRes.statusCode, 403);
   assert.equal(relayRes.json().code, 'SESSION_REVOKED');
-  assert.equal(`${calls.at(-1)!.method} ${calls.at(-1)!.url}`, `DELETE ${UPSTREAM}/session/sess-1`);
+  assert.equal(calls.filter((c) => c.method === 'DELETE').length, deleteCount);
 
   const after = (await app.inject({ method: 'GET', url: '/api/admin/sessions' })).json() as SessionList;
   assert.equal(after.live.length, 0);
@@ -421,4 +434,98 @@ test('overview, audit list, settings, and bare registerManage', async () => {
     now: () => t, async requireAdmin() {}, adminOf: () => ({ id: 1, name: 'boss' }), audit() {},
   });
   assert.equal((await bare.inject({ method: 'POST', url: '/api/admin/garments?name=x&kind=top', headers: { 'content-type': 'image/png' }, payload: Buffer.from('not-png') })).statusCode, 415);
+});
+
+test('revoke or disable during delayed upstream session create sends one upstream DELETE and returns 403', async () => {
+  for (const mode of ['revoke', 'disable'] as const) {
+    let enteredCreate!: () => void;
+    let releaseCreate!: () => void;
+    const createdStarted = new Promise<void>((r) => (enteredCreate = r));
+    const createGate = new Promise<void>((r) => (releaseCreate = r));
+    const { app, calls } = setup({
+      onSessionCreate: async () => {
+        enteredCreate();
+        await createGate;
+      },
+    });
+    const created = (await app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: mode, hours: 1 } })).json() as CreatedAccount;
+    const { auth } = await signIn(app, created.inviteCode);
+    const ticket = (await app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } })).json().ticket as string;
+
+    const createPromise = rt(app, ticket, 'POST', '/api/rt/session', { model: 'x2.1' });
+    await createdStarted;
+    if (mode === 'revoke') {
+      const live = ((await app.inject({ method: 'GET', url: '/api/admin/sessions' })).json() as SessionList).live;
+      assert.equal(live.length, 1);
+      assert.equal((await app.inject({ method: 'POST', url: `/api/admin/sessions/${live[0]!.ticketId}/revoke` })).statusCode, 200);
+    } else {
+      assert.equal((await app.inject({ method: 'PATCH', url: `/api/admin/accounts/${created.account.id}`, payload: { disabled: true } })).statusCode, 200);
+    }
+    releaseCreate();
+
+    const createRes = await createPromise;
+    assert.equal(createRes.statusCode, 403);
+    assert.deepEqual(createRes.json(), { success: false, code: 'SESSION_REVOKED', message: '管理员已停止这次实时生成' });
+    const deletes = calls.filter((c) => c.method === 'DELETE');
+    assert.equal(deletes.length, 1);
+    assert.equal(deletes[0]!.url, `${UPSTREAM}/session/sess-1`);
+    assert.equal(deletes[0]!.headers['X-Api-Key'], TEMPORARY);
+  }
+});
+
+test('stale sessions (> 90s silent): admin list & overview show closed, revoke/disable charge nothing extra', async () => {
+  // Case 1: list and overview sweep stale session, revoke returns 409 with no extra charge
+  const s1 = setup();
+  const a1 = (await s1.app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: 'stale1', hours: 1 } })).json() as CreatedAccount;
+  const auth1 = (await signIn(s1.app, a1.inviteCode)).auth;
+  const t1 = (await s1.app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth1 } })).json().ticket as string;
+  await rt(s1.app, t1, 'POST', '/api/rt/session', { model: 'x2.1' });
+  s1.tick(10_000);
+  await rt(s1.app, t1, 'PUT', '/api/rt/session/sess-1/heartbeat');
+  const lastBeat = s1.now();
+  s1.tick(STALE_MS + 1);
+
+  const list = (await s1.app.inject({ method: 'GET', url: '/api/admin/sessions' })).json() as SessionList;
+  assert.equal(list.live.length, 0);
+  assert.equal(list.recent[0]!.state, 'closed');
+  assert.equal(list.recent[0]!.closedAt, lastBeat);
+  assert.equal(list.recent[0]!.chargedMs, 10_000);
+  assert.equal(((await s1.app.inject({ method: 'GET', url: '/api/admin/overview' })).json() as Overview).liveSessions, 0);
+  assert.equal((await s1.app.inject({ method: 'POST', url: `/api/admin/sessions/${list.recent[0]!.ticketId}/revoke` })).statusCode, 409);
+  assert.equal((s1.db.prepare('SELECT balance_ms FROM account WHERE id = ?').get(a1.account.id) as { balance_ms: number }).balance_ms, 3_600_000 - 10_000);
+
+  // Case 2: direct revoke and direct disable without calling GET /sessions first also sweep and charge nothing extra
+  for (const mode of ['revoke', 'disable'] as const) {
+    const sx = setup();
+    const ax = (await sx.app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: mode, hours: 1 } })).json() as CreatedAccount;
+    const authx = (await signIn(sx.app, ax.inviteCode)).auth;
+    const tx = (await sx.app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: authx } })).json().ticket as string;
+    await rt(sx.app, tx, 'POST', '/api/rt/session', { model: 'x2.1' });
+    const tid = (sx.db.prepare('SELECT ticket_id FROM session').get() as { ticket_id: string }).ticket_id;
+    sx.tick(5_000);
+    await rt(sx.app, tx, 'PUT', '/api/rt/session/sess-1/heartbeat');
+    sx.tick(STALE_MS + 1);
+    if (mode === 'revoke') {
+      assert.equal((await sx.app.inject({ method: 'POST', url: `/api/admin/sessions/${tid}/revoke` })).statusCode, 409);
+    } else {
+      assert.equal((await sx.app.inject({ method: 'PATCH', url: `/api/admin/accounts/${ax.account.id}`, payload: { disabled: true } })).statusCode, 200);
+    }
+    assert.equal((sx.db.prepare('SELECT balance_ms FROM account WHERE id = ?').get(ax.account.id) as { balance_ms: number }).balance_ms, 3_600_000 - 5_000);
+  }
+});
+
+test('overview pointsBalance is null when snapshot is stale (> 15 min) and Xmax returns 503', async () => {
+  const { app, db, now } = setup({ pointsBalance: null, pointsStatus: 503 });
+  const twoDaysAgo = now() - 2 * 86_400_000;
+  db.prepare('INSERT INTO points_snapshot (at, balance) VALUES (?, ?)').run(twoDaysAgo, 1500);
+
+  const ov = (await app.inject({ method: 'GET', url: '/api/admin/overview' })).json() as Overview;
+  assert.equal(ov.pointsBalance, null, '2-day-old snapshot must not be shown as current balance');
+  assert.equal(ov.hoursLeft, null);
+  assert.deepEqual(ov.pointsHistory, [{ at: twoDaysAgo, balance: 1500 }]);
+
+  // When a snapshot is < 15 min old, it is used directly without hitting Xmax
+  db.prepare('INSERT INTO points_snapshot (at, balance) VALUES (?, ?)').run(now() - 5 * 60_000, 1450);
+  const ovFresh = (await app.inject({ method: 'GET', url: '/api/admin/overview' })).json() as Overview;
+  assert.equal(ovFresh.pointsBalance, 1450);
 });

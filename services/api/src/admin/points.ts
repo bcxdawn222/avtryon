@@ -4,6 +4,7 @@ import type { AdminDeps } from './context.ts';
 // Xmax points balance sampler and consumption-rate estimator (docs/plans/admin.md).
 
 export const POINTS_SAMPLE_INTERVAL_MS = 10 * 60_000;
+export const POINTS_FRESH_MS = 15 * 60_000;
 export const POINTS_RETENTION_MS = 30 * 86_400_000;
 export const POINTS_WINDOW_24H_MS = 24 * 3_600_000;
 export const POINTS_HISTORY_7D_MS = 7 * 86_400_000;

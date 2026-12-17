@@ -25,8 +25,8 @@ export interface SessionBook {
   claim(ticket: Ticket, now: number): boolean;
   /** Gives the slot back when creating the session failed. */
   unclaim(ticket: Ticket): void;
-  /** The session Xmax opened for this ticket, and the model instance it runs on (what the relay calls modelId). */
-  bind(ticket: Ticket, sessionId: string, modelId: string | null, now: number): void;
+  /** The session Xmax opened for this ticket, and its model instance. Returns false if the slot is no longer claimed. */
+  bind(ticket: Ticket, sessionId: string, modelId: string | null, now: number): boolean;
   /** With a modelId, also that it is the instance this session runs on. */
   owns(ticket: Ticket, sessionId: string, modelId?: string): boolean;
   /** Whether this ticket's session was revoked by an admin or its account was disabled while live. */
@@ -54,6 +54,9 @@ type Call = {
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const END_GRACE_MS = 60_000;
 const UPSTREAM_TIMEOUT_MS = 15_000;
+export const CLEANUP_TIMEOUT_MS = 3_000;
+export const MAX_CLEANUP_TRIES = 3;
+const MAX_CLEANUP_ENTRIES = 1000;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasOnly = (v: unknown, keys: readonly string[]) => isObject(v) && Object.keys(v).every((k) => keys.includes(k));
@@ -116,15 +119,52 @@ function modelIdOf(body: unknown): string | null {
 }
 
 export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }: ForwarderDeps) {
-  async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>): Promise<Response> {
+  type CleanupState = { cleaned: boolean; attempts: number; inFlight: Promise<void> | null };
+  // Tracks confirmed upstream DELETEs per xmax session id so revoked heartbeats/relays never hammer upstream.
+  const cleanups = new Map<string, CleanupState>();
+
+  async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<Response> {
     return fetchImpl(`${config.xmax.apiBase}${call.path}`, {
       method: call.method,
       redirect: 'error',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Api-Key': ticket.key,
         'X-Platform': 'web', 'X-SDK-Version': config.xmax.sdkVersion },
       body: call.body === undefined ? undefined : JSON.stringify(call.body),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
+  }
+
+  async function cleanupUpstream(ticket: Ticket, sessionId: string): Promise<void> {
+    let state = cleanups.get(sessionId);
+    if (state?.cleaned) return;
+    if (state?.inFlight) {
+      await state.inFlight;
+      return;
+    }
+    if (state && state.attempts >= MAX_CLEANUP_TRIES) return;
+    if (!state) {
+      if (cleanups.size >= MAX_CLEANUP_ENTRIES) {
+        const oldest = cleanups.keys().next().value;
+        if (oldest !== undefined) cleanups.delete(oldest);
+      }
+      state = { cleaned: false, attempts: 0, inFlight: null };
+      cleanups.set(sessionId, state);
+    }
+    state.attempts += 1;
+    const entry = state;
+    const run = (async () => {
+      try {
+        const res = await upstream(ticket, { method: 'DELETE', path: `/session/${encodeURIComponent(sessionId)}`, body: undefined }, CLEANUP_TIMEOUT_MS);
+        await res.body?.cancel().catch(() => undefined);
+        if ((res.status >= 200 && res.status < 300) || res.status === 404) entry.cleaned = true;
+      } catch {
+        // Leave cleaned=false so a later request may retry up to MAX_CLEANUP_TRIES.
+      } finally {
+        entry.inFlight = null;
+      }
+    })();
+    entry.inFlight = run;
+    await run;
   }
 
   return async function forward(req: ProxyRequest): Promise<ProxyResponse> {
@@ -138,7 +178,7 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
     if (req.endpoint === 'session') {
       if (!book.claim(ticket, now())) return fail(409, 'SESSION_BOUND', '这张凭证已经建过会话');
     } else if ((req.endpoint === 'heartbeat' || req.endpoint === 'relay') && book.revoked?.(ticket, call.sessionId, call.modelId)) {
-      await upstream(ticket, { method: 'DELETE', path: `/session/${encodeURIComponent(call.sessionId)}`, body: undefined }).catch(() => undefined);
+      await cleanupUpstream(ticket, call.sessionId);
       book.close(ticket, call.sessionId, now());
       return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
     } else if (!book.owns(ticket, call.sessionId, call.modelId)) {
@@ -161,13 +201,19 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
 
     if (req.endpoint === 'session') {
       const id = ok ? sessionIdOf(parsed) : null;
-      if (id) book.bind(ticket, id, modelIdOf(parsed), now());
-      else book.unclaim(ticket);
+      if (id) {
+        if (!book.bind(ticket, id, modelIdOf(parsed), now())) {
+          await cleanupUpstream(ticket, id);
+          return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
+        }
+      } else {
+        book.unclaim(ticket);
+      }
     } else if (req.endpoint === 'close') {
       book.close(ticket, call.sessionId, now());
     } else if (req.endpoint === 'heartbeat' && ok && book.heartbeat(ticket, call.sessionId, now()).exhausted) {
       // Out of time: end the paid session here instead of trusting the client to close it.
-      await upstream(ticket, { method: 'DELETE', path: `/session/${encodeURIComponent(call.sessionId)}`, body: undefined }).catch(() => undefined);
+      await cleanupUpstream(ticket, call.sessionId);
       book.close(ticket, call.sessionId, now());
       return fail(402, 'TIME_EXHAUSTED', '时长用完了');
     }
