@@ -1,12 +1,38 @@
+import type { EffectUniforms } from '../beauty/beauty';
+import { createEffectStage } from './effect';
 import { FRAME } from './layout';
 
-// RGBA frame to NV12 on the GPU, with the same integer BT.709 formula as rgbaToNv12 (nv12.ts), so both give equal bytes.
-// The target is 320x1080 RGBA8 laid out as NV12 memory: rows 0-719 hold 4 Y bytes per texel, rows 720-1079 hold
-// 2 UV pairs per texel. readPixels returns framebuffer row 0 first, so memory row = gl_FragCoord.y and nothing flips.
+// Unified WebGL2 pipeline: upload the 2D frame once, optionally run the beauty/filter stage into an FBO, then pack
+// RGBA to NV12 using the same integer BT.709 formula as rgbaToNv12 (nv12.ts) so both give equal bytes.
+// The packed target is (W/4)x(H*3/2) RGBA8 laid out as NV12 memory: rows 0..H-1 hold 4 Y bytes per texel, rows
+// H..3H/2-1 hold 2 UV pairs per texel. Because UNPACK_FLIP_Y_WEBGL is false, rawTex and filteredTex both keep canvas
+// row 0 at texel y = 0, so readPixels reads NV12 memory in order without flipping; preview blits flip Y once to
+// match the WebGL default framebuffer's bottom-up origin.
+
+export type GpuNv12Options = {
+  readonly effectFragmentSource?: string;
+  readonly nv12FragmentSource?: string;
+};
+
+export type ConvertResult = {
+  readonly ok: boolean;
+  readonly previewCanvas: HTMLCanvasElement | null;
+  readonly effectApplied: boolean;
+};
 
 export interface GpuNv12 {
-  /** Convert a 1280x720 frame into out (NV12_BYTES long); false when the GPU context is gone. */
-  convert(source: TexImageSource, out: Uint8Array): boolean;
+  /** True when the beauty/filter shader and FBO compiled in this context. */
+  readonly hasEffect: boolean;
+  /** True when the NV12 packing shader and FBO compiled in this context. */
+  readonly hasNv12: boolean;
+  /**
+   * Upload source once, optionally run beauty/filter on GPU, then pack NV12 into out (NV12_BYTES long).
+   * When effect is active and preview is true, also blits the filtered RGBA frame to previewCanvas for 2D display.
+   */
+  convert(source: TexImageSource, out: Uint8Array, effect: EffectUniforms | null, preview: boolean): ConvertResult;
+  /** Upload source once, run beauty/filter on GPU, and blit to the returned canvas for preview-only frames. */
+  renderEffect(source: TexImageSource, effect: EffectUniforms): HTMLCanvasElement | null;
+  isContextLost(): boolean;
   dispose(): void;
 }
 
@@ -42,64 +68,196 @@ void main() {
   }
 }`;
 
-export function createGpuNv12(): GpuNv12 | null {
-  const gl = document.createElement('canvas').getContext('webgl2', {
+export function createGpuNv12(options: GpuNv12Options = {}): GpuNv12 | null {
+  const glCanvas = document.createElement('canvas');
+  glCanvas.width = FRAME.width;
+  glCanvas.height = FRAME.height;
+  const gl = glCanvas.getContext('webgl2', {
     alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false,
   });
   if (!gl) return null;
-  const program = link(gl);
-  if (!program) return null;
-  const frame = texture(gl, FRAME.width, FRAME.height);
-  const packed = texture(gl, PACKED.width, PACKED.height);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, packed, 0);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
-  gl.useProgram(program);
-  gl.viewport(0, 0, PACKED.width, PACKED.height);
+
+  const rawTex = createTexture(gl, FRAME.width, FRAME.height, gl.LINEAR);
+  if (!rawTex) {
+    lose(gl);
+    return null;
+  }
+
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
   gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, frame);
+  gl.bindVertexArray(gl.createVertexArray());
+
+  const nv12Program = link(gl, options.nv12FragmentSource ?? FRAGMENT);
+  const packedTex = nv12Program ? createTexture(gl, PACKED.width, PACKED.height, gl.NEAREST) : null;
+  const packedFbo = packedTex ? createFbo(gl, packedTex) : null;
+  const hasNv12 = Boolean(nv12Program && packedFbo);
+  if (nv12Program && packedFbo) {
+    gl.useProgram(nv12Program);
+    gl.uniform1i(gl.getUniformLocation(nv12Program, 'frame'), 0);
+  } else if (nv12Program) {
+    gl.deleteProgram(nv12Program);
+  }
+
+  let effectStage = createEffectStage(gl, options.effectFragmentSource);
+  const filteredTex = effectStage ? createTexture(gl, FRAME.width, FRAME.height, gl.NEAREST) : null;
+  const filteredFbo = filteredTex ? createFbo(gl, filteredTex) : null;
+  if (effectStage && !filteredFbo) {
+    effectStage.dispose();
+    effectStage = null;
+  }
+  const hasEffect = Boolean(effectStage && filteredTex && filteredFbo);
+
+  if (!hasNv12 && !hasEffect) {
+    lose(gl);
+    return null;
+  }
+
+  // Keep NV12 state hot for the common beauty-off path so beauty-off frames skip redundant state calls.
+  let nv12Bound = false;
+  if (hasNv12 && nv12Program && packedFbo) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, packedFbo);
+    gl.viewport(0, 0, PACKED.width, PACKED.height);
+    gl.useProgram(nv12Program);
+    gl.bindTexture(gl.TEXTURE_2D, rawTex);
+    nv12Bound = true;
+  }
+
+  function blitFilteredToCanvas(): void {
+    gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, filteredFbo);
+    gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, null);
+    gl!.blitFramebuffer(
+      0, 0, FRAME.width, FRAME.height,
+      0, FRAME.height, FRAME.width, 0,
+      gl!.COLOR_BUFFER_BIT, gl!.NEAREST,
+    );
+    nv12Bound = false;
+  }
+
   return {
-    convert(source, out) {
-      if (gl.isContextLost()) return false;
+    hasEffect,
+    hasNv12,
+    convert(source, out, effect, preview) {
+      if (!hasNv12 || !nv12Program || !packedFbo || gl.isContextLost()) {
+        return { ok: false, previewCanvas: null, effectApplied: false };
+      }
+
+      if (!effect || !effectStage || !filteredTex || !filteredFbo) {
+        if (!nv12Bound) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, packedFbo);
+          gl.viewport(0, 0, PACKED.width, PACKED.height);
+          gl.useProgram(nv12Program);
+          gl.bindTexture(gl.TEXTURE_2D, rawTex);
+          nv12Bound = true;
+        }
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.readPixels(0, 0, PACKED.width, PACKED.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+        return { ok: !gl.isContextLost(), previewCanvas: null, effectApplied: false };
+      }
+
+      // Single upload -> beauty pass (rawTex -> filteredFbo) -> NV12 pass (filteredTex -> packedFbo) -> readPixels.
+      gl.bindTexture(gl.TEXTURE_2D, rawTex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, filteredFbo);
+      gl.viewport(0, 0, FRAME.width, FRAME.height);
+      effectStage.draw(rawTex, FRAME.width, FRAME.height, effect);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, packedFbo);
+      gl.viewport(0, 0, PACKED.width, PACKED.height);
+      gl.useProgram(nv12Program);
+      gl.bindTexture(gl.TEXTURE_2D, filteredTex);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.readPixels(0, 0, PACKED.width, PACKED.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
-      return !gl.isContextLost();
+      nv12Bound = false;
+
+      if (gl.isContextLost()) return { ok: false, previewCanvas: null, effectApplied: false };
+
+      if (preview) {
+        blitFilteredToCanvas();
+        return { ok: true, previewCanvas: glCanvas, effectApplied: true };
+      }
+      return { ok: true, previewCanvas: null, effectApplied: true };
+    },
+    renderEffect(source, effect) {
+      if (!effectStage || !filteredFbo || gl.isContextLost()) return null;
+      gl.bindTexture(gl.TEXTURE_2D, rawTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, filteredFbo);
+      gl.viewport(0, 0, FRAME.width, FRAME.height);
+      effectStage.draw(rawTex, FRAME.width, FRAME.height, effect);
+      blitFilteredToCanvas();
+      return gl.isContextLost() ? null : glCanvas;
+    },
+    isContextLost() {
+      return gl.isContextLost();
     },
     dispose() {
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      effectStage?.dispose();
+      lose(gl);
     },
   };
 }
 
-function texture(gl: WebGL2RenderingContext, width: number, height: number): WebGLTexture {
+function createTexture(
+  gl: WebGL2RenderingContext,
+  width: number,
+  height: number,
+  filter: number,
+): WebGLTexture | null {
   const t = gl.createTexture();
+  if (!t) return null;
   gl.bindTexture(gl.TEXTURE_2D, t);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   return t;
 }
 
-function link(gl: WebGL2RenderingContext): WebGLProgram | null {
+function createFbo(gl: WebGL2RenderingContext, target: WebGLTexture): WebGLFramebuffer | null {
+  const fbo = gl.createFramebuffer();
+  if (!fbo) return null;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) return fbo;
+  gl.deleteFramebuffer(fbo);
+  return null;
+}
+
+function link(gl: WebGL2RenderingContext, fragmentSource: string): WebGLProgram | null {
   const program = gl.createProgram();
-  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
-    const shader = gl.createShader(type)!;
+  if (!program) return null;
+  const shaders: WebGLShader[] = [];
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragmentSource]] as const) {
+    const shader = gl.createShader(type);
+    if (!shader) {
+      for (const s of shaders) gl.deleteShader(s);
+      gl.deleteProgram(program);
+      return null;
+    }
+    shaders.push(shader);
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       console.warn('NV12 shader did not compile, using the CPU readout:', gl.getShaderInfoLog(shader));
+      for (const s of shaders) gl.deleteShader(s);
+      gl.deleteProgram(program);
       return null;
     }
     gl.attachShader(program, shader);
   }
   gl.linkProgram(program);
+  for (const s of shaders) gl.deleteShader(s);
   if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
   console.warn('NV12 program did not link, using the CPU readout:', gl.getProgramInfoLog(program));
+  gl.deleteProgram(program);
   return null;
+}
+
+function lose(gl: WebGL2RenderingContext): void {
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
 }

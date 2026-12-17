@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BEAUTY, toEffectUniforms } from '../beauty/beauty';
-import { createCompositor, type Source } from './compositor';
+import { createCompositor, type EffectStatus, type Source } from './compositor';
 import { FRAME } from './layout';
-import { NV12_BYTES } from './nv12';
+import { NV12_BYTES, rgbaToNv12 } from './nv12';
 
 function canvasOf(w: number, h: number, paint: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -109,5 +109,174 @@ describe('compositor', () => {
     comp.setEffect(null);
     comp.renderFrame();
     expect(at(comp.canvas, FRAME.width / 2, FRAME.height / 2)).toEqual([255, 0, 0, 255]);
+    comp.dispose();
+  });
+
+  it('skips preview draw-back while hidden and resumes when visible', () => {
+    const box = document.createElement('div');
+    box.style.display = 'none';
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    box.append(comp.canvas);
+    document.body.append(box);
+    try {
+      const mono = toEffectUniforms({
+        ...DEFAULT_BEAUTY,
+        enabled: true,
+        filter: 'mono',
+        intensity: 100,
+        smoothing: 0,
+        whiten: 0,
+        rosy: 0,
+        clarity: 0,
+      })!;
+      comp.setSource({ kind: 'camera', picture: solid('#ff0000') });
+      comp.setEffect(mono);
+
+      const hiddenNv12 = new Uint8Array(NV12_BYTES);
+      expect(comp.readFrame(hiddenNv12).readout).toBe('gpu');
+      // NV12 output is monochrome (neutral chroma around 128), even though the hidden preview canvas was not copied back.
+      const uvOffset = FRAME.width * FRAME.height;
+      expect(Math.abs(hiddenNv12[uvOffset]! - 128)).toBeLessThanOrEqual(2);
+      expect(Math.abs(hiddenNv12[uvOffset + 1]! - 128)).toBeLessThanOrEqual(2);
+      expect(at(comp.canvas, FRAME.width / 2, FRAME.height / 2)).toEqual([255, 0, 0, 255]);
+
+      // Once visible again, preview gets the exact same monochrome frame as NV12.
+      box.style.display = 'block';
+      const visibleNv12 = new Uint8Array(NV12_BYTES);
+      expect(comp.readFrame(visibleNv12).readout).toBe('gpu');
+      const [r, g, b] = at(comp.canvas, FRAME.width / 2, FRAME.height / 2);
+      expect(Math.abs(r! - g!)).toBeLessThanOrEqual(2);
+      expect(Math.abs(g! - b!)).toBeLessThanOrEqual(2);
+      const fromPreview = new Uint8Array(NV12_BYTES);
+      rgbaToNv12(comp.canvas.getContext('2d')!.getImageData(0, 0, FRAME.width, FRAME.height).data, FRAME.width, FRAME.height, fromPreview);
+      expect(differing(visibleNv12, fromPreview)).toBe(0);
+    } finally {
+      comp.dispose();
+      box.remove();
+    }
+  });
+
+  it('toggles beauty off -> on -> off cleanly in the same WebGL2 context', () => {
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    const cpu = createCompositor(undefined, { readout: 'cpu' });
+    try {
+      const source: Source = { kind: 'camera', picture: solid('#ff0000') };
+      comp.setSource(source);
+      cpu.setSource(source);
+      const rawRef = new Uint8Array(NV12_BYTES);
+      cpu.readFrame(rawRef);
+
+      const off1 = new Uint8Array(NV12_BYTES);
+      expect(comp.readFrame(off1).readout).toBe('gpu');
+      expect(differing(off1, rawRef)).toBe(0);
+
+      comp.setEffect(toEffectUniforms({ ...DEFAULT_BEAUTY, enabled: true, filter: 'mono', intensity: 100 })!);
+      const on1 = new Uint8Array(NV12_BYTES);
+      expect(comp.readFrame(on1).readout).toBe('gpu');
+      expect(differing(on1, rawRef)).toBeGreaterThan(0);
+
+      comp.setEffect(null);
+      const off2 = new Uint8Array(NV12_BYTES);
+      expect(comp.readFrame(off2).readout).toBe('gpu');
+      expect(differing(off2, rawRef)).toBe(0);
+    } finally {
+      comp.dispose();
+      cpu.dispose();
+    }
+  });
+
+  it('marks effectStatus unavailable and outputs unfiltered frames when the beauty shader fails', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const comp = createCompositor(undefined, {
+      idleWarmup: false,
+      gpu: { effectFragmentSource: 'this is not valid glsl' },
+    });
+    const cpu = createCompositor(undefined, { readout: 'cpu' });
+    const seen: EffectStatus[] = [];
+    comp.onEffectStatus((s) => seen.push(s));
+    try {
+      comp.warmup();
+      expect(comp.effectStatus).toBe('unavailable');
+      expect(seen).toEqual(['unavailable']);
+
+      const source: Source = { kind: 'camera', picture: solid('#ff0000') };
+      comp.setSource(source);
+      cpu.setSource(source);
+      comp.setEffect(toEffectUniforms({ ...DEFAULT_BEAUTY, enabled: true, filter: 'mono', intensity: 100 })!);
+
+      const out = new Uint8Array(NV12_BYTES);
+      const expected = new Uint8Array(NV12_BYTES);
+      comp.readFrame(out);
+      cpu.readFrame(expected);
+      expect(differing(out, expected)).toBe(0);
+      expect(at(comp.canvas, FRAME.width / 2, FRAME.height / 2)).toEqual([255, 0, 0, 255]);
+    } finally {
+      comp.dispose();
+      cpu.dispose();
+      warn.mockRestore();
+    }
+  });
+
+  it('falls back to CPU readout and unavailable effectStatus when WebGL2 is unavailable', () => {
+    const orig = HTMLCanvasElement.prototype.getContext;
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      type: string,
+      opts?: unknown,
+    ) {
+      if (type === 'webgl2') return null;
+      return orig.call(this, type as '2d', opts as CanvasRenderingContext2DSettings);
+    } as typeof HTMLCanvasElement.prototype.getContext);
+
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    try {
+      comp.setSource({ kind: 'camera', picture: solid('#ff0000') });
+      comp.setEffect(toEffectUniforms({ ...DEFAULT_BEAUTY, enabled: true, filter: 'mono', intensity: 100 })!);
+      const out = new Uint8Array(NV12_BYTES);
+      const info = comp.readFrame(out);
+      expect(info.readout).toBe('cpu');
+      expect(comp.effectStatus).toBe('unavailable');
+      expect(at(comp.canvas, FRAME.width / 2, FRAME.height / 2)).toEqual([255, 0, 0, 255]);
+    } finally {
+      comp.dispose();
+      spy.mockRestore();
+    }
+  });
+
+  it('falls back to CPU readout when the NV12 shader fails to compile', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const comp = createCompositor(undefined, {
+      idleWarmup: false,
+      gpu: { nv12FragmentSource: 'invalid nv12 glsl' },
+    });
+    try {
+      comp.setSource({ kind: 'camera', picture: solid('#ff0000') });
+      comp.setEffect(toEffectUniforms({ ...DEFAULT_BEAUTY, enabled: true, filter: 'mono', intensity: 100 })!);
+      const out = new Uint8Array(NV12_BYTES);
+      const info = comp.readFrame(out);
+      expect(info.readout).toBe('cpu');
+      expect(comp.effectStatus).toBe('unavailable');
+      expect(at(comp.canvas, FRAME.width / 2, FRAME.height / 2)).toEqual([255, 0, 0, 255]);
+    } finally {
+      comp.dispose();
+      warn.mockRestore();
+    }
+  });
+
+  it('warms up shaders during idle before beauty is enabled', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const comp = createCompositor(undefined, {
+      gpu: { effectFragmentSource: 'invalid glsl' },
+    });
+    try {
+      const status = await new Promise<EffectStatus>((resolve) => {
+        if (comp.effectStatus === 'unavailable') resolve('unavailable');
+        else comp.onEffectStatus(resolve);
+      });
+      expect(status).toBe('unavailable');
+    } finally {
+      comp.dispose();
+      warn.mockRestore();
+    }
   });
 });

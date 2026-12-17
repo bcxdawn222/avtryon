@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { commands } from 'vitest/browser';
+import { DEFAULT_BEAUTY, toEffectUniforms, type EffectUniforms } from '../beauty/beauty';
 import { createCompositor } from './compositor';
 import { NV12_BYTES } from './nv12';
 
@@ -8,6 +9,17 @@ import { NV12_BYTES } from './nv12';
 const WARMUP = 20;
 const FRAMES = 240;
 const BUDGET_MS = 8;
+
+const TYPICAL_BEAUTY = toEffectUniforms({ ...DEFAULT_BEAUTY, enabled: true })!;
+
+function gpuRenderer(): string {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return 'unavailable';
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return renderer;
+}
 
 async function playing(src: string): Promise<HTMLVideoElement> {
   const video = document.createElement('video');
@@ -29,10 +41,12 @@ function fingerprint(nv12: Uint8Array): number {
   return hash;
 }
 
-async function measure(src: string) {
+async function measure(src: string, effect: EffectUniforms | null) {
   const video = await playing(src);
   const compositor = createCompositor();
+  document.body.append(compositor.canvas);
   compositor.setSource({ kind: 'result', picture: video });
+  compositor.setEffect(effect);
   const out = new Uint8Array(NV12_BYTES);
   const times: number[] = [];
   const seen = new Set<number>();
@@ -48,11 +62,14 @@ async function measure(src: string) {
     times.push(ms);
     seen.add(fingerprint(out));
   }
+  compositor.dispose();
+  compositor.canvas.remove();
   video.remove();
   times.sort((a, b) => a - b);
   const at = (p: number) => Number(times[Math.min(times.length - 1, Math.floor(times.length * p))]!.toFixed(2));
   return {
     src,
+    beauty: effect !== null,
     source: `${video.videoWidth}x${video.videoHeight}`,
     readout: [...readouts].join('+'),
     frames: times.length,
@@ -65,12 +82,18 @@ async function measure(src: string) {
 
 describe('readFrame on real video', () => {
   it('stays within the 8 ms p95 budget', async () => {
+    const renderer = gpuRenderer();
     const results = [];
-    for (const name of ['testsrc-720p.webm', 'testsrc-1080p.webm']) results.push(await measure(`/test-media/${name}`));
-    await commands.writeFile('test-media/perf.json', JSON.stringify({ budgetMs: BUDGET_MS, results }, null, 2));
-    for (const r of results) {
-      expect(r.distinctFrames, `${r.src} must actually play`).toBeGreaterThan(FRAMES / 2);
-      expect(r.p95, `${r.src} p95`).toBeLessThanOrEqual(BUDGET_MS);
+    for (const beauty of [false, true]) {
+      const effect = beauty ? TYPICAL_BEAUTY : null;
+      for (const name of ['testsrc-720p.webm', 'testsrc-1080p.webm']) {
+        results.push(await measure(`/test-media/${name}`, effect));
+      }
     }
-  }, 120_000);
+    await commands.writeFile('test-media/perf.json', JSON.stringify({ renderer, budgetMs: BUDGET_MS, results }, null, 2));
+    for (const r of results) {
+      expect(r.distinctFrames, `${r.src} (beauty=${r.beauty}) must actually play`).toBeGreaterThan(FRAMES / 2);
+      expect(r.p95, `${r.src} (beauty=${r.beauty}) p95`).toBeLessThanOrEqual(BUDGET_MS);
+    }
+  }, 180_000);
 });
