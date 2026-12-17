@@ -65,3 +65,4 @@ python scripts/check-lint.py --ci
 - `scripts/release/register-camera.cmd (packaged into zip root)`: shipped in the release zip so users can register avtryon Camera with one UAC prompt.
 - `scripts/release/unregister-camera.cmd (packaged into zip root)`: shipped in the release zip so users can remove avtryon Camera via vcamctl remove.
 - `scripts/release/vcam-install-release.ps1 -Dll <dll> -Log <log> (elevated; shipped as vcam-install.ps1 in the zip)`: registering avtryon Camera from the release zip: the DLL folder is writable by administrators only.
+- `bash scripts/deploy/deploy-web.sh [--admin] [root@host]`: publishing the web version (apps/ui at /avtryon/app/) and the admin pages (apps/admin at /avtryon/admin/) to the server; run deploy-api.sh first for the nginx locations.
