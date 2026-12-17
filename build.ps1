@@ -83,6 +83,15 @@ Step 'api install' { pnpm -C $api install --silent }
 Step 'api typecheck' { pnpm -C $api typecheck | Out-Null }
 Step 'api test' { pnpm -C $api test | Out-Host }
 
+$admin = Join-Path $root 'apps/admin'
+Step 'admin install' { pnpm -C $admin install --silent }
+Step 'admin typecheck' { pnpm -C $admin typecheck | Out-Null }
+Step 'admin test' { pnpm -C $admin test | Out-Host }
+Step 'admin build' { pnpm -C $admin build }
+$adminOut = Join-Path $out 'admin'
+if (Test-Path $adminOut) { Remove-Item -Recurse -Force $adminOut }
+Copy-Item -Recurse (Join-Path $admin 'dist') $adminOut
+
 if ($Run) {
     $hostArgs = @()
     if ($StatusFile) { $hostArgs += @('--status-file', $StatusFile) }
