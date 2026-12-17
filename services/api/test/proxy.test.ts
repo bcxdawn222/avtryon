@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
 import { sha256Hex } from '../src/character.ts';
-import { createForwarder, XMAX_SESSION_NOT_FOUND_CODE, type ProxyRequest, type SessionBook } from '../src/proxy.ts';
+import { createCleanups, createForwarder, XMAX_SESSION_NOT_FOUND_CODE, type ProxyRequest, type SessionBook } from '../src/proxy.ts';
 import { newTicketId, sealTicket, type Ticket } from '../src/ticket.ts';
 
 const SECRET = 's'.repeat(32);
@@ -40,13 +40,14 @@ function memoryBook(exhaustAfter = Infinity) {
 
 type Seen = { url: string; method: string; headers: Record<string, string>; body: unknown };
 
-function upstream(reply: (call: Seen) => { status: number; body: unknown } | Error = () => ({ status: 200, body: { success: true, data: { sessionUid: 'sess-1', modelUid: 'model-1' } } })) {
+function upstream(reply: (call: Seen) => { status: number; body: unknown } | Error | Response = () => ({ status: 200, body: { success: true, data: { sessionUid: 'sess-1', modelUid: 'model-1' } } })) {
   const calls: Seen[] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {
     const call = { url, method: init.method!, headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(init.body as string) : undefined };
     calls.push(call);
     const r = reply(call);
     if (r instanceof Error) throw r;
+    if (r instanceof Response) return r;
     return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status });
   }) as typeof fetch;
   return { fetchImpl, calls };
@@ -330,4 +331,37 @@ test('concurrent revoked heartbeats share a single cleanup task', async () => {
   await forward.idle();
   assert.deepEqual(results.map((r) => r.status), [403, 403, 403]);
   assert.equal(calls.filter((c) => c.startsWith('DELETE ')).length, 1);
+});
+
+test('a 404 whose body breaks off counts as cleaned: one DELETE, no retry, no warning', async () => {
+  const sleeps: number[] = [];
+  const warns: string[] = [];
+  const broken = () => new Response(new ReadableStream({ start(c) { c.error(new Error('connection reset')); } }), { status: 404 });
+  const s = setup({
+    sleep: async (ms) => void sleeps.push(ms),
+    warn: (m) => warns.push(m),
+    reply: (c) => (c.method === 'DELETE' ? broken() : { status: 200, body: { success: true, data: { sessionUid: 'sess-1', modelUid: 'model-1' } } }),
+  });
+  await s.send(openSession);
+  s.sessions.get(s.ticket.id)!.revoked = true;
+  assert.equal((await s.send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined })).status, 403);
+  await s.idle();
+  assert.equal(s.calls.filter((c) => c.method === 'DELETE').length, 1);
+  assert.deepEqual(sleeps, []);
+  assert.deepEqual(warns, []);
+});
+
+test('at capacity the cleanup registry evicts finished tasks and never a running one', async () => {
+  const cleanups = createCleanups({ sleep: async () => undefined, max: 2 });
+  let release!: (ok: boolean) => void;
+  let tries = 0;
+  const slow = () => { tries += 1; return new Promise<boolean>((r) => (release = r)); };
+  const running = cleanups.start('a', slow);
+  for (let i = 0; i < 5; i += 1) await cleanups.start(`done-${i}`, async () => true).done;
+  assert.equal(cleanups.start('a', slow), running, 'the running task is still the one for this session');
+  assert.equal(tries, 1);
+  assert.ok(cleanups.size <= 2);
+  release(true);
+  await running.done;
+  assert.equal(tries, 1);
 });

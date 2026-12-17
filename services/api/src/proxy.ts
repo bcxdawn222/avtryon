@@ -65,6 +65,60 @@ export const MAX_CLEANUP_TRIES = CLEANUP_BACKOFF_MS.length + 1;
 export const XMAX_SESSION_NOT_FOUND_CODE = 46012;
 const MAX_CLEANUP_ENTRIES = 1000;
 
+export type CleanupTask = { readonly firstAttempt: Promise<void>; readonly done: Promise<void> };
+
+/**
+ * One self-retrying upstream cleanup per Xmax session id. Finished tasks stay, so a cleaned session is never deleted
+ * again. At `max` entries the oldest finished ones go; a task still running is never evicted (it ends within about
+ * 3 x 3 s + 4 s), so a session never gets a second task and never more than MAX_CLEANUP_TRIES attempts.
+ */
+export function createCleanups(deps: { readonly sleep: (ms: number) => Promise<void>; readonly warn?: (message: string) => void; readonly max?: number }) {
+  const max = deps.max ?? MAX_CLEANUP_ENTRIES;
+  const entries = new Map<string, { task?: CleanupTask; settled: boolean }>();
+  function evictSettled(): void {
+    for (const [id, entry] of entries) {
+      if (entries.size < max) return;
+      if (entry.settled) entries.delete(id);
+    }
+  }
+  return {
+    start(sessionId: string, attempt: () => Promise<boolean>): CleanupTask {
+      const existing = entries.get(sessionId)?.task;
+      if (existing) return existing;
+      if (entries.size >= max) evictSettled();
+      const entry: { task?: CleanupTask; settled: boolean } = { settled: false };
+      let resolveFirst!: () => void;
+      const firstAttempt = new Promise<void>((r) => (resolveFirst = r));
+      const done = (async () => {
+        try {
+          const firstOk = await attempt();
+          resolveFirst();
+          if (firstOk) return;
+          for (const delayMs of CLEANUP_BACKOFF_MS) {
+            await deps.sleep(delayMs);
+            if (await attempt()) return;
+          }
+          deps.warn?.(`failed to clean up upstream session ${sessionId} after ${MAX_CLEANUP_TRIES} attempts`);
+        } catch {
+          // Never allow background cleanup to surface an unhandled rejection.
+        } finally {
+          resolveFirst();
+          entry.settled = true;
+        }
+      })();
+      entry.task = { firstAttempt, done };
+      entries.set(sessionId, entry);
+      return entry.task;
+    },
+    async idle(): Promise<void> {
+      await Promise.all([...entries.values()].map((e) => e.task?.done));
+    },
+    get size(): number {
+      return entries.size;
+    },
+  };
+}
+
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     const t = setTimeout(resolve, ms);
@@ -132,9 +186,8 @@ function modelIdOf(body: unknown): string | null {
 }
 
 export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, sleep = defaultSleep, warn }: ForwarderDeps) {
-  type CleanupTask = { readonly firstAttempt: Promise<void>; readonly done: Promise<void> };
   // One self-retrying cleanup task per xmax session id; the temporary key lives only in the task closure.
-  const cleanups = new Map<string, CleanupTask>();
+  const cleanups = createCleanups({ sleep, warn });
 
   async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<Response> {
     return fetchImpl(`${config.xmax.apiBase}${call.path}`, {
@@ -156,9 +209,12 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, 
           'X-Platform': 'web', 'X-SDK-Version': config.xmax.sdkVersion },
         signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
       });
+      // Decide on the status first: a 404 is cleaned even when its body breaks off, and the body is not needed.
+      if (res.status === 404 || res.status < 200 || res.status >= 300) {
+        await res.body?.cancel().catch(() => undefined);
+        return res.status === 404;
+      }
       const text = await res.text();
-      if (res.status === 404) return true;
-      if (res.status < 200 || res.status >= 300) return false;
       if (!text.trim()) return true;
       let parsed: unknown;
       try {
@@ -174,33 +230,7 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, 
   }
 
   function startCleanup(key: string, sessionId: string): CleanupTask {
-    const existing = cleanups.get(sessionId);
-    if (existing) return existing;
-    if (cleanups.size >= MAX_CLEANUP_ENTRIES) {
-      const oldest = cleanups.keys().next().value;
-      if (oldest !== undefined) cleanups.delete(oldest);
-    }
-    let resolveFirst!: () => void;
-    const firstAttempt = new Promise<void>((r) => (resolveFirst = r));
-    const done = (async () => {
-      try {
-        const firstOk = await tryDelete(key, sessionId);
-        resolveFirst();
-        if (firstOk) return;
-        for (const delayMs of CLEANUP_BACKOFF_MS) {
-          await sleep(delayMs);
-          if (await tryDelete(key, sessionId)) return;
-        }
-        warn?.(`failed to clean up upstream session ${sessionId} after ${MAX_CLEANUP_TRIES} attempts`);
-      } catch {
-        // Never allow background cleanup to surface an unhandled rejection.
-      } finally {
-        resolveFirst();
-      }
-    })();
-    const task: CleanupTask = { firstAttempt, done };
-    cleanups.set(sessionId, task);
-    return task;
+    return cleanups.start(sessionId, () => tryDelete(key, sessionId));
   }
 
   async function forward(req: ProxyRequest): Promise<ProxyResponse> {
@@ -257,8 +287,6 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, 
   }
 
   return Object.assign(forward, {
-    idle: async () => {
-      await Promise.all([...cleanups.values()].map((t) => t.done));
-    },
+    idle: () => cleanups.idle(),
   });
 }
