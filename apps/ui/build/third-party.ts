@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import type { Runtime, ThirdPartyComponent, ThirdPartyList } from '../src/third-party';
 
-// Writes dist/third-party.json for the open-source license page, so the page names exactly what ships:
+// Writes dist/THIRD-PARTY-NOTICES.txt (no page shows it; owner 2026-12-17), so the notices name exactly what ships:
 // - npm packages that end up in the UI bundle, with their license text. Build-only tools never appear, and a bundled
 //   package without a license file fails the build unless third_party/npm-notices.json covers that exact version
 //   with a notice of what the package states; a covered package that no longer ships fails it too.
@@ -61,7 +61,17 @@ export function thirdParty(repoRoot: string): Plugin {
         text: c.files.map((f) => readFileSync(join(repoRoot, f), 'utf8').replace(/^\uFEFF/, '')).join('\n\n'),
       }));
       const list: ThirdPartyList = { components: [...npm, ...native], runtimes: manifest.runtimes };
-      this.emitFile({ type: 'asset', fileName: 'third-party.json', source: JSON.stringify(list, null, 2) });
+      // Owner 2026-12-17: no license page in the app. MIT/BSD still ask for the notices whenever a copy is given to
+      // someone, so they ship as one plain file next to the program instead.
+      const text = [
+        'avtryon third-party notices',
+        '',
+        ...list.components.map((c) => `==== ${c.name} ${c.version} (${c.license}) [${c.layer}] ====\n\n${c.text.trim()}\n`),
+        '==== Runtimes ====',
+        ...list.runtimes.map((r) => `${r.name}: ${r.terms}`),
+        '',
+      ].join('\n');
+      this.emitFile({ type: 'asset', fileName: 'THIRD-PARTY-NOTICES.txt', source: text });
     },
   };
 }

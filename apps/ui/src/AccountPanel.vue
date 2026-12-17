@@ -64,7 +64,7 @@ onMounted(load);
 
       <div class="card recharge">
         <h3>充值</h3>
-        <p class="note">联系销售充值，按小时计费。</p>
+        <p class="note">时长用完了，找管理员加时长。</p>
       </div>
 
       <div class="card history">
