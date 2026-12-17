@@ -10,6 +10,8 @@ export type Config = {
   readonly allowedOrigins: readonly string[];
   /** Proxies whose X-Forwarded-For is believed (nginx on the same host: 127.0.0.1). Empty: the socket address is the client. */
   readonly trustProxy: readonly string[];
+  /** The admin page's origin (https://47.116.6.0); admin requests that change things must carry it. Empty: admin is off. */
+  readonly adminOrigin: string;
   /** Garments a session may try on; relay refuses any other reference image. */
   readonly garments: readonly Garment[];
   readonly xmax: {
@@ -60,6 +62,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     ticketSecret,
     allowedOrigins: list(env.ALLOWED_ORIGINS),
     trustProxy: list(env.TRUST_PROXY),
+    adminOrigin: (env.ADMIN_ORIGIN ?? '').replace(/\/+$/, ''),
     garments: parseGarments(env.GARMENTS),
     xmax: {
       apiKey: env.XMAX_API_KEY ?? '',

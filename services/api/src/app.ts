@@ -1,5 +1,6 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { accountFor, login } from './accounts.ts';
+import { registerAdmin } from './admin/index.ts';
 import { sqliteBook } from './book.ts';
 import {
   characterUrl, imageTypeOf, listCharacters, liveCount, markUploaded, MAX_CHARACTERS, MAX_IMAGE_BYTES, recordImage, removeCharacter,
@@ -239,6 +240,8 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
     const res = await forward({ endpoint, token: req.headers['x-api-key'], sessionId: (req.params as { id?: string }).id, body: req.body });
     return reply.code(res.status).send(res.body);
   };
+  registerAdmin(app, { config, db, fetchImpl, now });
+
   app.post('/api/rt/session', proxy('session'));
   app.put('/api/rt/session/:id/heartbeat', proxy('heartbeat'));
   app.delete('/api/rt/session/:id', proxy('close'));
