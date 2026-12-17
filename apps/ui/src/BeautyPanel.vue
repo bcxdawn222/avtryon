@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue';
 import { beauty, FILTERS, quickBeauty, resetBeauty } from './beauty/beauty';
+import type { EffectStatus } from './compositor/compositor';
+import { compositor } from './output';
 
 const SLIDERS = [
   { key: 'smoothing', label: '磨皮' },
@@ -7,6 +10,18 @@ const SLIDERS = [
   { key: 'rosy', label: '红润' },
   { key: 'clarity', label: '清晰' },
 ] as const;
+
+const effectStatus = ref<EffectStatus>(compositor.effectStatus);
+let stopStatus: (() => void) | undefined;
+onMounted(() => {
+  effectStatus.value = compositor.effectStatus;
+  stopStatus = compositor.onEffectStatus((status) => {
+    effectStatus.value = status;
+  });
+});
+onUnmounted(() => {
+  stopStatus?.();
+});
 </script>
 
 <template>
@@ -25,6 +40,10 @@ const SLIDERS = [
         <button type="button" @click="resetBeauty">重置</button>
       </div>
     </header>
+
+    <p v-if="effectStatus === 'unavailable'" class="effect-unavailable" role="status">
+      这台电脑的显卡用不了美颜，画面不加滤镜
+    </p>
 
     <div class="beauty-body" :class="{ off: !beauty.enabled }">
       <div class="beauty-sliders">
@@ -77,6 +96,7 @@ const SLIDERS = [
 .beauty-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .beauty h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); }
 .beauty .sub { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; }
+.beauty .effect-unavailable { margin: 8px 0 0; color: var(--warning); font-size: 12px; }
 .beauty-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .beauty .switch { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 13px; cursor: pointer; }
 .beauty button {
