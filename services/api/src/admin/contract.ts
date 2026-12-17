@@ -104,7 +104,7 @@ export type UploadRow = {
 // ---- audit and settings -----------------------------------------------------------------------------------------
 
 export type AuditAction =
-  | 'admin.setup' | 'admin.login' | 'admin.login_failed' | 'admin.logout' | 'admin.password'
+  | 'admin.setup' | 'admin.login' | 'admin.login_failed' | 'admin.logout' | 'admin.password' | 'admin.password_failed'
   | 'account.create' | 'account.adjust' | 'account.update' | 'account.reset_invite'
   | 'session.revoke'
   | 'garment.create' | 'garment.update' | 'garment.delete'
