@@ -8,6 +8,7 @@ import { consent } from './consent/consent';
 import { inHost } from './host';
 import { drawn, sharedWithHost } from './output';
 import PreviewPanel from './PreviewPanel.vue';
+import PreliveCheck from './prelive/PreliveCheck.vue';
 import SettingsPanel from './SettingsPanel.vue';
 import LibraryPanel from './tryon/LibraryPanel.vue';
 import { tryon } from './tryon/tryon';
@@ -15,12 +16,13 @@ import { tryon } from './tryon/tryon';
 // Shell after the Orca desktop app (owner 2026-12-17): a sidebar with the page list and the material library, the
 // page on the right, and a status bar at the bottom.
 
-type Tab = 'preview' | 'account' | 'settings' | 'about';
+type Tab = 'preview' | 'prelive' | 'account' | 'settings' | 'about';
 const version = __UI_VERSION__;
 const tab = ref<Tab>('preview');
 const granted = computed(() => consent.state.value.kind === 'granted');
 const PAGES: { id: Tab; label: string; icon: string }[] = [
   { id: 'preview', label: '画面', icon: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h10A1.5 1.5 0 0 1 16 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 3 17.5v-11ZM16 10l5-3v10l-5-3' },
+  { id: 'prelive', label: '开播检查', icon: 'M9 12l2 2 4-4M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z' },
   { id: 'account', label: '会员中心', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM5 20a7 7 0 0 1 14 0' },
   { id: 'settings', label: '设置', icon: 'M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4' },
   { id: 'about', label: '关于', icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5M12 8h.01' },
@@ -57,6 +59,7 @@ const tryonText = computed(() => (live.value ? '实时生成中' : busy.value ? 
       <ConsentForm v-if="tab === 'preview' && !granted" />
       <!-- v-show keeps the preview mounted while consent holds: the output loop and its canvas run whichever page is open. -->
       <PreviewPanel v-if="granted" v-show="tab === 'preview'" />
+      <PreliveCheck v-if="tab === 'prelive'" />
       <AccountPanel v-if="tab === 'account'" />
       <SettingsPanel v-if="tab === 'settings'" />
       <AboutPanel v-if="tab === 'about'" />
