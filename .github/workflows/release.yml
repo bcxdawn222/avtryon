@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: |
+            apps/ui/pnpm-lock.yaml
+            services/api/pnpm-lock.yaml
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
+
+      - name: Package release archive
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/package.ps1 -Tag $env:GITHUB_REF_NAME
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/avtryon-${{ github.ref_name }}-win-x64.zip
+          body: |
+            ## 使用步骤（仅支持 Windows 11 x64）
+
+            1. 解压 `avtryon-${{ github.ref_name }}-win-x64.zip` 到任意英文路径目录。
+            2. 首次使用双击根目录的 `register-camera.cmd`，在弹出的管理员权限提示中点「是」，等待窗口提示 `avtryon Camera is ready.`。
+            3. 打开 `app\avtryon.exe`，登录邀请码后即可在微信视频、腾讯会议、OBS 或抖音直播伴侣中选择 `avtryon Camera`。
+
+            > **安全提示**：本版本未做代码签名，首次打开 `app\avtryon.exe` 时 Windows 会提示「未知发布者」（SmartScreen 拦截），点击「更多信息 -> 仍要运行」即可。如需移除虚拟摄像头，可运行根目录的 `unregister-camera.cmd`。
