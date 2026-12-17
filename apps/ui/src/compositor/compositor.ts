@@ -253,7 +253,8 @@ export function createCompositor(
     renderFrame,
     readFrame(out) {
       const wantEffect = willApplyEffect(source, effect);
-      const visible = isPreviewVisible(canvas);
+      // A layout read; only the filtered path needs it (beauty off never uses visible).
+      const visible = wantEffect ? isPreviewVisible(canvas) : true;
       const pipeline = options.readout !== 'cpu' ? ensureGpu() : null;
       const canFilterOnGpu = Boolean(wantEffect && pipeline && pipeline.hasNv12 && pipeline.hasEffect && !pipeline.isContextLost());
       // Keep the hidden preview canvas holding its last filtered frame by composing into an offscreen stage canvas.

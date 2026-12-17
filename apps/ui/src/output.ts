@@ -47,10 +47,22 @@ function slotOf(buffer: Uint8Array, slot: number): Uint8Array {
   return buffer.subarray(slot * NV12_BYTES, (slot + 1) * NV12_BYTES);
 }
 
+/**
+ * Writes the paused card into its slot with a one-off compositor, released even when the readout throws: a compositor
+ * holds a visibility listener, a ResizeObserver and GPU textures, and this runs on every shared buffer the host sends.
+ */
+export function writePausedCard(buffer: Uint8Array, make: typeof createCompositor = createCompositor): void {
+  const paused = make(undefined, { idleWarmup: false });
+  try {
+    paused.setSource({ kind: 'card', card: 'paused' });
+    paused.readFrame(slotOf(buffer, PAUSED_SLOT));
+  } finally {
+    paused.dispose();
+  }
+}
+
 function sendPausedCard(buffer: Uint8Array): void {
-  const paused = createCompositor();
-  paused.setSource({ kind: 'card', card: 'paused' });
-  paused.readFrame(slotOf(buffer, PAUSED_SLOT));
+  writePausedCard(buffer);
   postToHost({ t: 'pausedCard', slot: PAUSED_SLOT });
 }
 
