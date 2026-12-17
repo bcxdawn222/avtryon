@@ -51,15 +51,19 @@ function setup(options: {
   pointsStatus?: number;
   rejectAdmin?: boolean;
   onSessionCreate?: () => Promise<void>;
+  onDelete?: (attempt: number) => Response;
+  sleep?: (ms: number) => Promise<void>;
 } = {}) {
   const config = options.config ?? makeConfig();
   const db = openDb(':memory:');
   let now = new Date(2026, 11, 17, 14, 0, 0).getTime();
   let sessions = 0;
+  let deleteAttempts = 0;
   const calls: UpstreamCall[] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {
     calls.push({ method: init.method!, url, headers: (init.headers ?? {}) as Record<string, string>, body: init.body });
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (init.method === 'DELETE' && options.onDelete) return options.onDelete(++deleteAttempts);
     if (url.endsWith('/points/balance')) {
       if (options.pointsBalance === null) return new Response('boom', { status: options.pointsStatus ?? 502 });
       return json({ success: true, data: { currentBalance: options.pointsBalance ?? '1200.5' } });
@@ -76,7 +80,7 @@ function setup(options: {
     return json({ success: true });
   }) as typeof fetch;
 
-  const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
+  const app = buildApp({ config, db, fetchImpl, now: () => now, sleep: options.sleep, logger: warnLog });
   const admin: AdminIdentity = { id: 1, name: 'boss' };
   db.prepare(`INSERT INTO admin_user (id, name, password_hash, totp_secret, created_at) VALUES (1, 'boss', 'h', 's', ?)`).run(now);
   const audits: AuditRecord[] = [];
@@ -471,6 +475,35 @@ test('revoke or disable during delayed upstream session create sends one upstrea
     assert.equal(deletes[0]!.url, `${UPSTREAM}/session/sess-1`);
     assert.equal(deletes[0]!.headers['X-Api-Key'], TEMPORARY);
   }
+
+  // Bind failure whose first DELETE returns 503 retries automatically (1s backoff -> 204) with no further client request
+  let entered!: () => void;
+  let release!: () => void;
+  let cleaned!: () => void;
+  const started = new Promise<void>((r) => (entered = r));
+  const gate = new Promise<void>((r) => (release = r));
+  const retryDone = new Promise<void>((r) => (cleaned = r));
+  const sleeps: number[] = [];
+  const retryCtx = setup({
+    sleep: async (ms) => void sleeps.push(ms),
+    onSessionCreate: async () => { entered(); await gate; },
+    onDelete: (attempt) => {
+      if (attempt === 1) return new Response('', { status: 503 });
+      cleaned();
+      return new Response(null, { status: 204 });
+    },
+  });
+  const acc = (await retryCtx.app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: 'retry', hours: 1 } })).json() as CreatedAccount;
+  const auth = (await signIn(retryCtx.app, acc.inviteCode)).auth;
+  const t = (await retryCtx.app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } })).json().ticket as string;
+  const p = rt(retryCtx.app, t, 'POST', '/api/rt/session', { model: 'x2.1' });
+  await started;
+  await retryCtx.app.inject({ method: 'PATCH', url: `/api/admin/accounts/${acc.account.id}`, payload: { disabled: true } });
+  release();
+  assert.equal((await p).statusCode, 403);
+  await retryDone;
+  assert.equal(retryCtx.calls.filter((c) => c.method === 'DELETE').length, 2);
+  assert.deepEqual(sleeps, [1000]);
 });
 
 test('stale sessions (> 90s silent): admin list & overview show closed, revoke/disable charge nothing extra', async () => {

@@ -41,6 +41,10 @@ export type ForwarderDeps = {
   readonly fetchImpl: typeof fetch;
   readonly now: () => number;
   readonly garmentAllowed: (accountId: number, url: string) => boolean;
+  /** Backoff sleep for background cleanup retries; injectable so tests never wait. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Receives one warning when all cleanup retries fail; must never be given keys. */
+  readonly warn?: (message: string) => void;
 };
 
 type Call = {
@@ -55,8 +59,17 @@ const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const END_GRACE_MS = 60_000;
 const UPSTREAM_TIMEOUT_MS = 15_000;
 export const CLEANUP_TIMEOUT_MS = 3_000;
-export const MAX_CLEANUP_TRIES = 3;
+export const CLEANUP_BACKOFF_MS = [1_000, 3_000] as const;
+export const MAX_CLEANUP_TRIES = CLEANUP_BACKOFF_MS.length + 1;
+/** Live Xmax (2026-12-17) answers DELETE /session/<missing> with HTTP 200 and { success: false, code: 46012 }. */
+export const XMAX_SESSION_NOT_FOUND_CODE = 46012;
 const MAX_CLEANUP_ENTRIES = 1000;
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    t.unref();
+  });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasOnly = (v: unknown, keys: readonly string[]) => isObject(v) && Object.keys(v).every((k) => keys.includes(k));
@@ -118,10 +131,10 @@ function modelIdOf(body: unknown): string | null {
   return typeof data.modelUid === 'string' && SESSION_ID.test(data.modelUid) ? data.modelUid : null;
 }
 
-export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }: ForwarderDeps) {
-  type CleanupState = { cleaned: boolean; attempts: number; inFlight: Promise<void> | null };
-  // Tracks confirmed upstream DELETEs per xmax session id so revoked heartbeats/relays never hammer upstream.
-  const cleanups = new Map<string, CleanupState>();
+export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, sleep = defaultSleep, warn }: ForwarderDeps) {
+  type CleanupTask = { readonly firstAttempt: Promise<void>; readonly done: Promise<void> };
+  // One self-retrying cleanup task per xmax session id; the temporary key lives only in the task closure.
+  const cleanups = new Map<string, CleanupTask>();
 
   async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<Response> {
     return fetchImpl(`${config.xmax.apiBase}${call.path}`, {
@@ -134,40 +147,63 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
     });
   }
 
-  async function cleanupUpstream(ticket: Ticket, sessionId: string): Promise<void> {
-    let state = cleanups.get(sessionId);
-    if (state?.cleaned) return;
-    if (state?.inFlight) {
-      await state.inFlight;
-      return;
-    }
-    if (state && state.attempts >= MAX_CLEANUP_TRIES) return;
-    if (!state) {
-      if (cleanups.size >= MAX_CLEANUP_ENTRIES) {
-        const oldest = cleanups.keys().next().value;
-        if (oldest !== undefined) cleanups.delete(oldest);
-      }
-      state = { cleaned: false, attempts: 0, inFlight: null };
-      cleanups.set(sessionId, state);
-    }
-    state.attempts += 1;
-    const entry = state;
-    const run = (async () => {
+  async function tryDelete(key: string, sessionId: string): Promise<boolean> {
+    try {
+      const res = await fetchImpl(`${config.xmax.apiBase}/session/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        redirect: 'error',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Api-Key': key,
+          'X-Platform': 'web', 'X-SDK-Version': config.xmax.sdkVersion },
+        signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
+      });
+      const text = await res.text();
+      if (res.status === 404) return true;
+      if (res.status < 200 || res.status >= 300) return false;
+      if (!text.trim()) return true;
+      let parsed: unknown;
       try {
-        const res = await upstream(ticket, { method: 'DELETE', path: `/session/${encodeURIComponent(sessionId)}`, body: undefined }, CLEANUP_TIMEOUT_MS);
-        await res.body?.cancel().catch(() => undefined);
-        if ((res.status >= 200 && res.status < 300) || res.status === 404) entry.cleaned = true;
+        parsed = JSON.parse(text);
       } catch {
-        // Leave cleaned=false so a later request may retry up to MAX_CLEANUP_TRIES.
-      } finally {
-        entry.inFlight = null;
+        return false;
       }
-    })();
-    entry.inFlight = run;
-    await run;
+      if (isObject(parsed) && parsed.success === false) return parsed.code === XMAX_SESSION_NOT_FOUND_CODE;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  return async function forward(req: ProxyRequest): Promise<ProxyResponse> {
+  function startCleanup(key: string, sessionId: string): CleanupTask {
+    const existing = cleanups.get(sessionId);
+    if (existing) return existing;
+    if (cleanups.size >= MAX_CLEANUP_ENTRIES) {
+      const oldest = cleanups.keys().next().value;
+      if (oldest !== undefined) cleanups.delete(oldest);
+    }
+    let resolveFirst!: () => void;
+    const firstAttempt = new Promise<void>((r) => (resolveFirst = r));
+    const done = (async () => {
+      try {
+        const firstOk = await tryDelete(key, sessionId);
+        resolveFirst();
+        if (firstOk) return;
+        for (const delayMs of CLEANUP_BACKOFF_MS) {
+          await sleep(delayMs);
+          if (await tryDelete(key, sessionId)) return;
+        }
+        warn?.(`failed to clean up upstream session ${sessionId} after ${MAX_CLEANUP_TRIES} attempts`);
+      } catch {
+        // Never allow background cleanup to surface an unhandled rejection.
+      } finally {
+        resolveFirst();
+      }
+    })();
+    const task: CleanupTask = { firstAttempt, done };
+    cleanups.set(sessionId, task);
+    return task;
+  }
+
+  async function forward(req: ProxyRequest): Promise<ProxyResponse> {
     if (!config.xmax.apiBase) return fail(503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     const grace = req.endpoint === 'heartbeat' || req.endpoint === 'close' ? END_GRACE_MS : 0;
     const opened = openTicket(config.ticketSecret, req.token, now(), grace);
@@ -178,7 +214,7 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
     if (req.endpoint === 'session') {
       if (!book.claim(ticket, now())) return fail(409, 'SESSION_BOUND', '这张凭证已经建过会话');
     } else if ((req.endpoint === 'heartbeat' || req.endpoint === 'relay') && book.revoked?.(ticket, call.sessionId, call.modelId)) {
-      await cleanupUpstream(ticket, call.sessionId);
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
       book.close(ticket, call.sessionId, now());
       return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
     } else if (!book.owns(ticket, call.sessionId, call.modelId)) {
@@ -203,7 +239,7 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
       const id = ok ? sessionIdOf(parsed) : null;
       if (id) {
         if (!book.bind(ticket, id, modelIdOf(parsed), now())) {
-          await cleanupUpstream(ticket, id);
+          await startCleanup(ticket.key, id).firstAttempt;
           return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
         }
       } else {
@@ -213,10 +249,16 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
       book.close(ticket, call.sessionId, now());
     } else if (req.endpoint === 'heartbeat' && ok && book.heartbeat(ticket, call.sessionId, now()).exhausted) {
       // Out of time: end the paid session here instead of trusting the client to close it.
-      await cleanupUpstream(ticket, call.sessionId);
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
       book.close(ticket, call.sessionId, now());
       return fail(402, 'TIME_EXHAUSTED', '时长用完了');
     }
     return { status, body: parsed ?? { success: ok, code: status } };
-  };
+  }
+
+  return Object.assign(forward, {
+    idle: async () => {
+      await Promise.all([...cleanups.values()].map((t) => t.done));
+    },
+  });
 }

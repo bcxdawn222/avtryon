@@ -22,6 +22,7 @@ export type AppDeps = {
   readonly db: Db;
   readonly fetchImpl: typeof fetch;
   readonly now: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
   readonly logger?: boolean | { readonly level: string; readonly stream: { write(line: string): void } };
 };
 
@@ -42,7 +43,7 @@ function limiter(limit: number, windowMs: number, now: () => number) {
 
 const fail = (reply: FastifyReply, status: number, code: string, message: string) => reply.code(status).send({ success: false, code, message });
 
-export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps) {
+export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: AppDeps) {
   // Behind nginx every socket is 127.0.0.1; rate limits must count the client nginx forwards, and only from it.
   const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy: config.trustProxy.length ? [...config.trustProxy] : false });
   seedCatalogGarments(db, config.garments, now());
@@ -52,6 +53,8 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
     book,
     fetchImpl,
     now,
+    sleep,
+    warn: (message) => app.log.warn(message),
     garmentAllowed: (accountId, url) => hasCatalogGarmentUrl(db, url) || hasGarmentUrl(db, accountId, url),
   });
   const loginLimit = limiter(10, 60_000, now);
