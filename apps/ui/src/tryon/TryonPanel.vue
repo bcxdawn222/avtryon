@@ -115,13 +115,11 @@ function stop(): void {
 
 .tryon button.primary:hover:not(:disabled) {
   background: var(--primary-hover);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
+  box-shadow: none;
 }
 
 .tryon button.primary:active:not(:disabled) {
   background: var(--primary-active);
-  transform: translateY(0);
 }
 
 .tryon button.danger {
@@ -133,13 +131,11 @@ function stop(): void {
 
 .tryon button.danger:hover:not(:disabled) {
   background: var(--danger-hover);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.44);
+  box-shadow: none;
 }
 
 .tryon button.danger:active:not(:disabled) {
   background: var(--danger-active);
-  transform: translateY(0);
 }
 
 .tryon button:disabled {
@@ -183,7 +179,7 @@ function stop(): void {
 
 .tryon .status-dot.live {
   background: var(--success);
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
+  box-shadow: none;
 }
 
 .tryon .status-dot.warn {

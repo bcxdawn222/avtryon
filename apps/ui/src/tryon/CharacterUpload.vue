@@ -212,7 +212,7 @@ onUnmounted(clearPreview);
 
 .upload .file:hover {
   border-color: var(--accent);
-  background: rgba(96, 165, 250, 0.05);
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .upload .file-hint {

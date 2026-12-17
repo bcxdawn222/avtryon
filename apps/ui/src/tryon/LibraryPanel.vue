@@ -306,7 +306,7 @@ onMounted(refresh);
   background: var(--bg-surface-active);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
+  box-shadow: none;
 }
 
 .library .looks {
@@ -364,13 +364,12 @@ onMounted(refresh);
 
 .library .look:hover {
   border-color: var(--border-strong);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  box-shadow: none;
 }
 
 .library .look.on {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 6px 18px rgba(37, 99, 235, 0.28);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .library .look-pick {
@@ -434,7 +433,7 @@ onMounted(refresh);
   border-radius: var(--radius-pill);
   background: var(--primary-bg);
   color: var(--primary-text);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+  box-shadow: none;
 }
 
 .library .look-check svg {
@@ -456,7 +455,7 @@ onMounted(refresh);
 
 .library .look.on .look-name {
   color: #ffffff;
-  background: rgba(37, 99, 235, 0.14);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .library .look-remove {

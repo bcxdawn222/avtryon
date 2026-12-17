@@ -1,59 +1,60 @@
-/* Unified dark studio theme tokens and base styles for avtryon UI. */
+/* avtryon theme, after the Orca desktop app's look (owner 2026-12-17): neutral greys, no blue cast, flat rows,
+   low-key controls; colour only for status. Styles only, nothing copied from Orca. */
 
 :root {
   /* Surfaces */
-  --bg-app: #0c0e12;
-  --bg-panel: #14171f;
-  --bg-surface: #1c202a;
-  --bg-surface-hover: #252b38;
-  --bg-surface-active: #2e3545;
-  --bg-elevated: #181c26;
-  --bg-backdrop: rgba(5, 7, 10, 0.74);
+  --bg-app: #1e1e1e;
+  --bg-panel: #181818;
+  --bg-surface: #252525;
+  --bg-surface-hover: #2b2b2b;
+  --bg-surface-active: #333333;
+  --bg-elevated: #232323;
+  --bg-backdrop: rgba(0, 0, 0, 0.62);
 
   /* Borders */
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.14);
-  --border-strong: rgba(255, 255, 255, 0.24);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
 
   /* Text (WCAG AA contrast against --bg-panel and --bg-surface) */
-  --text-primary: #f1f3f7;
-  --text-secondary: #a8b0bf;
-  --text-muted: #868f9e;
+  --text-primary: #e6e6e6;
+  --text-secondary: #a6a6a6;
+  --text-muted: #8c8c8c;
 
   /* Accent & primary action */
-  --accent: #60a5fa;
-  --accent-soft: rgba(96, 165, 250, 0.14);
-  --accent-border: rgba(96, 165, 250, 0.45);
-  --primary-bg: #2563eb;
-  --primary-hover: #1d4ed8;
-  --primary-active: #1e40af;
-  --primary-text: #ffffff;
-  --primary-shadow: 0 4px 14px rgba(37, 99, 235, 0.34);
+  --accent: #e6e6e6;
+  --accent-soft: rgba(255, 255, 255, 0.07);
+  --accent-border: rgba(255, 255, 255, 0.30);
+  --primary-bg: #ececec;
+  --primary-hover: #ffffff;
+  --primary-active: #d6d6d6;
+  --primary-text: #141414;
+  --primary-shadow: none;
 
   /* Status & danger */
-  --success: #34d399;
-  --danger: #f87171;
-  --danger-soft: rgba(248, 113, 113, 0.14);
-  --danger-border: rgba(248, 113, 113, 0.44);
-  --danger-bg: #dc2626;
-  --danger-hover: #b91c1c;
-  --danger-active: #991b1b;
-  --danger-text: #ffffff;
-  --danger-shadow: 0 4px 14px rgba(220, 38, 38, 0.32);
+  --success: #4ade80;
+  --danger: #f28b82;
+  --danger-soft: rgba(242, 139, 130, 0.10);
+  --danger-border: rgba(242, 139, 130, 0.35);
+  --danger-bg: rgba(242, 139, 130, 0.16);
+  --danger-hover: rgba(242, 139, 130, 0.24);
+  --danger-active: rgba(242, 139, 130, 0.30);
+  --danger-text: #f8b4ae;
+  --danger-shadow: none;
 
   /* Callout / warning */
-  --warning: #fbbf24;
-  --warning-bg: rgba(245, 158, 11, 0.12);
-  --warning-border: rgba(245, 158, 11, 0.45);
+  --warning: #f5a524;
+  --warning-bg: rgba(245, 165, 36, 0.08);
+  --warning-border: rgba(245, 165, 36, 0.32);
 
   /* Focus */
-  --focus-ring: #60a5fa;
+  --focus-ring: #cfcfcf;
 
   /* Radii */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
   --radius-pill: 999px;
 
   /* Spacing */
@@ -67,9 +68,9 @@
   /* Typography & elevation */
   --font-sans: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
-  --shadow-panel: 0 4px 20px rgba(0, 0, 0, 0.28);
-  --shadow-dialog: 0 20px 48px rgba(0, 0, 0, 0.62);
-  --transition-fast: 140ms ease;
+  --shadow-panel: none;
+  --shadow-dialog: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --transition-fast: 100ms ease;
 }
 
 *,
@@ -86,6 +87,8 @@ body {
   background: var(--bg-app);
   color: var(--text-primary);
   font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
