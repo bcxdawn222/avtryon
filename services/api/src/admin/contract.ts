@@ -103,12 +103,17 @@ export type UploadRow = {
 
 // ---- audit and settings -----------------------------------------------------------------------------------------
 
-export type AuditAction =
-  | 'admin.setup' | 'admin.login' | 'admin.login_failed' | 'admin.logout' | 'admin.password' | 'admin.password_failed'
-  | 'account.create' | 'account.adjust' | 'account.update' | 'account.reset_invite'
-  | 'session.revoke'
-  | 'garment.create' | 'garment.update' | 'garment.delete'
-  | 'upload.remove';
+/** Every audit action, once: the type comes from this list, so the audit filter (manage-overview.ts) and the page
+ * labels (apps/admin format.ts, a Record over AuditAction) cannot miss a new one. */
+export const AUDIT_ACTIONS = [
+  'admin.setup', 'admin.login', 'admin.login_failed', 'admin.logout', 'admin.password', 'admin.password_failed',
+  'account.create', 'account.adjust', 'account.update', 'account.reset_invite',
+  'session.revoke',
+  'garment.create', 'garment.update', 'garment.delete',
+  'upload.remove',
+] as const;
+
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 export type AuditEntry = {
   readonly id: number;

@@ -45,7 +45,7 @@ function stringField(value: unknown): string {
 }
 
 function safeName(value: string): string {
-  return value.length >= 1 && value.length <= 30 && !/[\u0000-\u001f\u007f]/.test(value) ? value.slice(0, 30) : '(invalid)';
+  return value.length >= 1 && value.length <= 30 && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value) ? value : '(invalid)';
 }
 
 function applicationJson(req: FastifyRequest): boolean {
@@ -76,6 +76,8 @@ export function createAdminAuth(deps: AdminDeps): AdminGuard & { register(app: F
   const allowSetup = (ip: string, at: number): boolean => {
     const hit = setupHits.get(ip);
     if (!hit || at - hit.start >= LIMIT_WINDOW_MS) {
+      // Setup pages need no sign-in, so a scan from many addresses must not grow this map: drop finished windows.
+      for (const [key, value] of setupHits) if (at - value.start >= LIMIT_WINDOW_MS) setupHits.delete(key);
       setupHits.set(ip, { start: at, count: 1 });
       return true;
     }

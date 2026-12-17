@@ -1,3 +1,4 @@
+import { AUDIT_ACTIONS } from '../src/admin/contract.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
@@ -417,6 +418,9 @@ test('overview, audit list, settings, and bare registerManage', async () => {
   assert.equal(ov.recentAudit[0]!.admin, null);
 
   assert.equal((await app.inject({ method: 'GET', url: '/api/admin/audit?action=bogus' })).statusCode, 400);
+  for (const action of AUDIT_ACTIONS) {
+    assert.equal((await app.inject({ method: 'GET', url: `/api/admin/audit?action=${action}` })).statusCode, 200, `filter by ${action}`);
+  }
   assert.equal((await app.inject({ method: 'GET', url: '/api/admin/audit?limit=0' })).statusCode, 400);
   const filtered = (await app.inject({ method: 'GET', url: '/api/admin/audit?action=admin.login_failed&limit=999' })).json() as AuditEntry[];
   assert.equal(filtered.length, 1);

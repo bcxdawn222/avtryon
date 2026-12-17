@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { sweepStaleSessions } from '../book.ts';
 import type { Db } from '../db.ts';
 import { adminFail, type AdminContext, type AuditDetail } from './context.ts';
-import type { AuditAction, AuditEntry, Overview, Settings } from './contract.ts';
+import { AUDIT_ACTIONS, type AuditAction, type AuditEntry, type Overview, type Settings } from './contract.ts';
 import { parsePositiveInt } from './manage-accounts.ts';
 import {
   computePointsRate, POINTS_FRESH_MS, POINTS_HISTORY_7D_MS, POINTS_WINDOW_24H_MS, samplePoints, type PointsPoint,
@@ -12,13 +12,7 @@ import {
 const AUDIT_MAX_LIMIT = 500;
 const AUDIT_DEFAULT_LIMIT = 200;
 
-const AUDIT_ACTIONS: ReadonlySet<string> = new Set<AuditAction>([
-  'admin.setup', 'admin.login', 'admin.login_failed', 'admin.logout', 'admin.password',
-  'account.create', 'account.adjust', 'account.update', 'account.reset_invite',
-  'session.revoke',
-  'garment.create', 'garment.update', 'garment.delete',
-  'upload.remove',
-]);
+const AUDIT_ACTION_SET: ReadonlySet<string> = new Set<string>(AUDIT_ACTIONS);
 
 const API_VERSION: string = (() => {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version?: unknown };
@@ -122,7 +116,7 @@ export function registerOverviewRoutes(app: FastifyInstance, ctx: AdminContext):
     const query = req.query as { action?: unknown; limit?: unknown };
     let action: AuditAction | undefined;
     if (query.action !== undefined && query.action !== '') {
-      if (typeof query.action !== 'string' || !AUDIT_ACTIONS.has(query.action)) {
+      if (typeof query.action !== 'string' || !AUDIT_ACTION_SET.has(query.action)) {
         return adminFail(reply, 400, 'BAD_REQUEST', '无效的操作类型');
       }
       action = query.action as AuditAction;
