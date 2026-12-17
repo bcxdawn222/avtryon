@@ -39,6 +39,9 @@ jobs:
 
       - name: Build
         shell: powershell
+        # The released app talks to the deployed services/api (scripts/deploy/deploy-api.sh), not to 127.0.0.1.
+        env:
+          AVTRYON_API_BASE: https://47.116.6.0/avtryon/api
         run: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
       - name: Package release archive

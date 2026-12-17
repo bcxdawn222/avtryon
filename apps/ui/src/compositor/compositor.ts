@@ -10,6 +10,8 @@ import { createGpuNv12, type GpuNv12, type GpuNv12Options } from './nv12-gpu';
 // The only place pixels are changed (avtryon-code layering). 2D compositing handles cards, crop and camera draw; when
 // beauty is on, a single WebGL2 context uploads the 2D canvas once, runs the beauty shader into an FBO, packs NV12
 // directly from that FBO, and blits the same filtered RGBA result back to the preview canvas only when visible.
+// While the preview is hidden with beauty on, 2D drawing goes to an offscreen stage canvas so the hidden preview keeps
+// a filtered frame, and visibility/resize listeners blit the latest filtered FBO before the first paint after showing.
 
 export type Picture = HTMLVideoElement | HTMLCanvasElement | ImageBitmap;
 
@@ -50,7 +52,7 @@ export interface Compositor {
   renderFrame(): FrameInfo;
   /** Draw the next frame and read it out as NV12 into out (NV12_BYTES long). */
   readFrame(out: Uint8Array): FrameInfo & { readonly readout: Readout };
-  /** Release the WebGL2 context and cancel any pending idle warmup. */
+  /** Release the WebGL2 context, observers and any pending idle warmup. */
   dispose(): void;
 }
 
@@ -65,12 +67,18 @@ export function createCompositor(
   if (!context) throw new Error('2D canvas is not available');
   const ctx: CanvasRenderingContext2D = context;
 
+  let stageCanvas: HTMLCanvasElement | null = null;
+  let stageCtx: CanvasRenderingContext2D | null = null;
   let gpu: GpuNv12 | null | undefined;
   let effectStatus: EffectStatus = 'ok';
   const statusListeners = new Set<(status: EffectStatus) => void>();
   let source: Source = { kind: 'card', card: 'connecting' };
   let seq = 0;
   let effect: EffectUniforms | null = null;
+  let previewDirty = false;
+  let hasUnshownFiltered = false;
+  let hadNonLostFailure = false;
+  let nonLostRetriesLeft = 1;
   let cancelIdle: (() => void) | null = null;
   let disposed = false;
 
@@ -86,25 +94,95 @@ export function createCompositor(
     cancelIdle = null;
   }
 
+  function getStage(): { readonly canvas: HTMLCanvasElement; readonly ctx: CanvasRenderingContext2D } {
+    if (stageCanvas && stageCtx) return { canvas: stageCanvas, ctx: stageCtx };
+    const offscreen = document.createElement('canvas');
+    offscreen.width = FRAME.width;
+    offscreen.height = FRAME.height;
+    const offCtx = offscreen.getContext('2d', { alpha: false });
+    if (!offCtx) return { canvas, ctx };
+    stageCanvas = offscreen;
+    stageCtx = offCtx;
+    return { canvas: offscreen, ctx: offCtx };
+  }
+
   function ensureGpu(): GpuNv12 | null {
     if (disposed) return null;
     if (gpu !== undefined) return gpu;
     clearIdle();
-    gpu = createGpuNv12(options.gpu);
-    if (!gpu || !gpu.hasEffect) setEffectStatus('unavailable');
+    gpu = createGpuNv12({
+      ...options.gpu,
+      onContextLost() {
+        hasUnshownFiltered = false;
+        setEffectStatus('unavailable');
+        options.gpu?.onContextLost?.();
+      },
+      onContextRestored(state) {
+        hasUnshownFiltered = false;
+        const ok = state.hasEffect && (options.readout === 'cpu' || state.hasNv12);
+        if (ok) {
+          hadNonLostFailure = false;
+          nonLostRetriesLeft = 1;
+          setEffectStatus('ok');
+        } else {
+          hadNonLostFailure = true;
+          setEffectStatus('unavailable');
+        }
+        options.gpu?.onContextRestored?.(state);
+      },
+    });
+    const healthy = Boolean(gpu && gpu.hasEffect && (options.readout === 'cpu' || gpu.hasNv12));
+    if (healthy) {
+      hadNonLostFailure = false;
+      nonLostRetriesLeft = 1;
+      setEffectStatus('ok');
+    } else {
+      hadNonLostFailure = true;
+      setEffectStatus('unavailable');
+    }
     return gpu;
   }
 
   function dropGpu(): void {
     if (gpu) gpu.dispose();
     gpu = null;
+    hasUnshownFiltered = false;
+    hadNonLostFailure = true;
     setEffectStatus('unavailable');
+  }
+
+  function maybeRetryGpu(): void {
+    if (disposed || !hadNonLostFailure || nonLostRetriesLeft <= 0) return;
+    if (gpu?.isContextLost()) return;
+    nonLostRetriesLeft -= 1;
+    if (gpu) gpu.dispose();
+    gpu = undefined;
+    ensureGpu();
   }
 
   function warmup(): void {
     if (disposed) return;
-    ensureGpu();
+    if (gpu === undefined) ensureGpu();
+    else maybeRetryGpu();
   }
+
+  function flushLatestPreview(): void {
+    if (disposed || !hasUnshownFiltered || !effect || !isPreviewVisible(canvas)) return;
+    const filtered = gpu?.blitLastEffect() ?? null;
+    if (!filtered) return;
+    ctx.drawImage(filtered, 0, 0);
+    hasUnshownFiltered = false;
+    previewDirty = false;
+  }
+
+  const onVisibilityChange = (): void => flushLatestPreview();
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  const resizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => flushLatestPreview())
+    : null;
+  resizeObserver?.observe(canvas);
 
   if (options.readout !== 'cpu' && options.idleWarmup !== false) {
     cancelIdle = scheduleIdle(() => {
@@ -113,30 +191,40 @@ export function createCompositor(
     });
   }
 
-  function compose2d(): FrameInfo {
+  function compose2d(targetCtx: CanvasRenderingContext2D): FrameInfo {
     seq += 1;
-    ctx.save();
-    const drawn = drawSource(ctx, source, seq);
-    ctx.restore();
+    targetCtx.save();
+    const drawn = drawSource(targetCtx, source, seq);
+    targetCtx.restore();
     return { seq, drawn };
   }
 
   function applyPreviewEffect(activeEffect: EffectUniforms): void {
     const pipeline = ensureGpu();
-    const filtered = pipeline?.renderEffect(canvas, activeEffect) ?? null;
+    if (!pipeline || pipeline.isContextLost()) {
+      setEffectStatus('unavailable');
+      return;
+    }
+    const filtered = pipeline.renderEffect(canvas, activeEffect);
     if (filtered) {
       ctx.drawImage(filtered, 0, 0);
-    } else if (pipeline?.isContextLost()) {
-      dropGpu();
+      previewDirty = false;
+      hasUnshownFiltered = false;
+    } else if (pipeline.isContextLost()) {
+      hasUnshownFiltered = false;
+      setEffectStatus('unavailable');
     } else {
+      hadNonLostFailure = true;
       setEffectStatus('unavailable');
     }
   }
 
   function renderFrame(): FrameInfo {
-    const info = compose2d();
+    const info = compose2d(ctx);
     if (effect && (info.drawn === 'camera' || info.drawn === 'result')) {
       applyPreviewEffect(effect);
+    } else {
+      hasUnshownFiltered = false;
     }
     return info;
   }
@@ -158,41 +246,84 @@ export function createCompositor(
     },
     setEffect(next) {
       effect = next;
+      previewDirty = next !== null;
+      if (!next) hasUnshownFiltered = false;
+      else maybeRetryGpu();
     },
     renderFrame,
     readFrame(out) {
-      const info = compose2d();
+      const wantEffect = willApplyEffect(source, effect);
+      // A layout read; only the filtered path needs it (beauty off never uses visible).
+      const visible = wantEffect ? isPreviewVisible(canvas) : true;
+      const pipeline = options.readout !== 'cpu' ? ensureGpu() : null;
+      const canFilterOnGpu = Boolean(wantEffect && pipeline && pipeline.hasNv12 && pipeline.hasEffect && !pipeline.isContextLost());
+      // Keep the hidden preview canvas holding its last filtered frame by composing into an offscreen stage canvas.
+      const useStage = canFilterOnGpu && !visible;
+      const target = useStage ? getStage() : { canvas, ctx };
+      const info = compose2d(target.ctx);
       const activeEffect = effect && (info.drawn === 'camera' || info.drawn === 'result') ? effect : null;
+
       if (options.readout !== 'cpu') {
-        const pipeline = ensureGpu();
-        if (pipeline && pipeline.hasNv12) {
-          const needPreview = activeEffect !== null && isPreviewVisible(canvas);
-          const result = pipeline.convert(canvas, out, activeEffect, needPreview);
+        if (pipeline && pipeline.hasNv12 && !pipeline.isContextLost()) {
+          const needPreview = activeEffect !== null && (visible || previewDirty);
+          const result = pipeline.convert(target.canvas, out, activeEffect, needPreview);
           if (result.ok) {
-            if (result.previewCanvas) ctx.drawImage(result.previewCanvas, 0, 0);
+            if (result.previewCanvas) {
+              ctx.drawImage(result.previewCanvas, 0, 0);
+              previewDirty = false;
+              hasUnshownFiltered = false;
+            } else if (result.effectApplied) {
+              hasUnshownFiltered = true;
+            } else {
+              hasUnshownFiltered = false;
+            }
             return { ...info, readout: 'gpu' };
           }
-          // Lost context or GPU failure: fall back to CPU readout and unfiltered output from now on.
+          if (pipeline.isContextLost()) {
+            hasUnshownFiltered = false;
+            setEffectStatus('unavailable');
+          } else {
+            dropGpu();
+          }
+        } else if (pipeline && !pipeline.isContextLost() && !pipeline.hasNv12) {
           dropGpu();
-        } else if (pipeline && !pipeline.hasNv12) {
-          // NV12 shader failed to compile: fall back to CPU readout and unfiltered output.
-          dropGpu();
+        } else if (pipeline?.isContextLost()) {
+          hasUnshownFiltered = false;
+          setEffectStatus('unavailable');
         }
       } else if (activeEffect) {
         applyPreviewEffect(activeEffect);
       }
-      const image = ctx.getImageData(0, 0, FRAME.width, FRAME.height);
+
+      if (target.canvas !== canvas) ctx.drawImage(target.canvas, 0, 0);
+      const image = target.ctx.getImageData(0, 0, FRAME.width, FRAME.height);
       rgbaToNv12(image.data, FRAME.width, FRAME.height, out);
       return { ...info, readout: 'cpu' };
     },
     dispose() {
       disposed = true;
       clearIdle();
+      resizeObserver?.disconnect();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       if (gpu) gpu.dispose();
       gpu = null;
+      if (stageCanvas) {
+        stageCanvas.width = 0;
+        stageCanvas.height = 0;
+        stageCanvas = null;
+        stageCtx = null;
+      }
       statusListeners.clear();
     },
   };
+}
+
+function willApplyEffect(source: Source, currentEffect: EffectUniforms | null): boolean {
+  if (!currentEffect || source.kind === 'card') return false;
+  const size = pictureSize(source.picture);
+  return size.width > 0 && size.height > 0;
 }
 
 function isPreviewVisible(canvas: HTMLCanvasElement): boolean {

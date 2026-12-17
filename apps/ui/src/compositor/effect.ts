@@ -140,7 +140,10 @@ export function createEffectStage(
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     dispose() {
-      gl.deleteProgram(program);
+      if (!gl.isContextLost()) {
+        if (gl.getParameter(gl.CURRENT_PROGRAM) === program) gl.useProgram(null);
+        gl.deleteProgram(program);
+      }
     },
   };
 }
@@ -148,32 +151,39 @@ export function createEffectStage(
 function link(gl: WebGL2RenderingContext, fragmentSource: string): WebGLProgram | null {
   const program = gl.createProgram();
   if (!program) return null;
-  const shaders: WebGLShader[] = [];
+  const attached: WebGLShader[] = [];
   for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragmentSource]] as const) {
     const shader = gl.createShader(type);
     if (!shader) {
-      cleanup(gl, program, shaders);
+      cleanup(gl, program, attached);
       return null;
     }
-    shaders.push(shader);
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       console.warn('beauty shader did not compile, output is unfiltered:', gl.getShaderInfoLog(shader));
-      cleanup(gl, program, shaders);
+      gl.deleteShader(shader);
+      cleanup(gl, program, attached);
       return null;
     }
     gl.attachShader(program, shader);
+    attached.push(shader);
   }
   gl.linkProgram(program);
-  for (const shader of shaders) gl.deleteShader(shader);
+  for (const shader of attached) {
+    gl.detachShader(program, shader);
+    gl.deleteShader(shader);
+  }
   if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
   console.warn('beauty program did not link, output is unfiltered:', gl.getProgramInfoLog(program));
   gl.deleteProgram(program);
   return null;
 }
 
-function cleanup(gl: WebGL2RenderingContext, program: WebGLProgram, shaders: readonly WebGLShader[]): void {
-  for (const shader of shaders) gl.deleteShader(shader);
+function cleanup(gl: WebGL2RenderingContext, program: WebGLProgram, attached: readonly WebGLShader[]): void {
+  for (const shader of attached) {
+    gl.detachShader(program, shader);
+    gl.deleteShader(shader);
+  }
   gl.deleteProgram(program);
 }
