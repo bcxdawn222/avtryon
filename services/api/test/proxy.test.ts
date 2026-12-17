@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
+import { sha256Hex } from '../src/character.ts';
 import { createForwarder, type ProxyRequest, type SessionBook } from '../src/proxy.ts';
 import { newTicketId, sealTicket, type Ticket } from '../src/ticket.ts';
 
@@ -36,12 +37,15 @@ function upstream(reply: (call: Seen) => { status: number; body: unknown } | Err
   return { fetchImpl, calls };
 }
 
-function setup(options: { exhaustAfter?: number; reply?: Parameters<typeof upstream>[0]; expiresAt?: number } = {}) {
+function setup(options: { exhaustAfter?: number; reply?: Parameters<typeof upstream>[0]; expiresAt?: number; refHash?: string } = {}) {
   const { book, sessions } = memoryBook(options.exhaustAfter);
   const up = upstream(options.reply);
   let now = NOW;
   const forward = createForwarder({ config, book, fetchImpl: up.fetchImpl, now: () => now });
-  const ticket: Ticket = { key: 'tk-raw-temporary', accountId: 1, expiresAt: options.expiresAt ?? NOW + 60_000, model: 'x2.1', id: newTicketId() };
+  const ticket: Ticket = {
+    key: 'tk-raw-temporary', accountId: 1, expiresAt: options.expiresAt ?? NOW + 60_000, model: 'x2.1', id: newTicketId(),
+    scope: options.refHash ? 'character' : 'tryon', refHash: options.refHash ?? null,
+  };
   const token = sealTicket(SECRET, ticket);
   const send = (req: Omit<ProxyRequest, 'token'>, t: unknown = token) => forward({ ...req, token: t });
   return { send, calls: up.calls, sessions, ticket, setNow: (t: number) => (now = t) };
@@ -106,6 +110,24 @@ test('relay only tries on listed garments, on the model instance Xmax gave this 
   assert.equal((await relay(GARMENT, 'x2.1')).status, 400, 'the model name is not an instance id');
   assert.equal((await relay(GARMENT, 'model-2')).status, 403);
   assert.equal(calls.length, 2);
+});
+
+test('a character ticket relays only its own picture, not a garment or another picture', async () => {
+  const PICTURE = 'https://b.cos.ap-shanghai.myqcloud.com/u/mine.png';
+  const { send, calls } = setup({ refHash: sha256Hex(PICTURE) });
+  await send(openSession);
+  const relay = (ref: string) => send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: ref } } } });
+  assert.equal((await relay(PICTURE)).status, 200);
+  assert.equal((await relay(GARMENT)).status, 400);
+  assert.equal((await relay('https://b.cos.ap-shanghai.myqcloud.com/u/other.png')).status, 400);
+  assert.equal(calls.length, 2);
+});
+
+test('a try-on ticket cannot relay a character picture', async () => {
+  const { send } = setup();
+  await send(openSession);
+  const res = await send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: 'https://b.cos.ap-shanghai.myqcloud.com/u/mine.png' } } } });
+  assert.equal(res.status, 400);
 });
 
 test('close is recorded even when upstream fails, and works in the grace after expiry', async () => {

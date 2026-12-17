@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { computed, ref, shallowRef } from 'vue';
 import type { Source } from '../compositor/compositor';
+import { garmentLook } from '../tryon/look';
 import type { TryonStatus } from '../tryon/tryon';
 import type { CameraStatus } from './camera';
 import { startFeed } from './feed';
 
-const garment = { id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' };
+const look = garmentLook({ id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' });
 const stream = () => document.createElement('canvas').captureStream(1);
 const on: CameraStatus = { kind: 'on', stream: stream(), deviceId: 'cam-1', label: 'Integrated Camera' };
 const what = (s: Source | undefined) => (s?.kind === 'card' ? s.card : s?.kind);
@@ -45,16 +46,16 @@ describe('output feed', () => {
   it('try-on: connecting card before the first result, then the result', () => {
     const { cameraStatus, tryonStatus, resultVideo, last } = setup();
     cameraStatus.value = on;
-    tryonStatus.value = { kind: 'starting', garment };
+    tryonStatus.value = { kind: 'starting', look };
     expect(what(last())).toBe('connecting');
-    tryonStatus.value = { kind: 'on', garment, fresh: true };
+    tryonStatus.value = { kind: 'on', look, fresh: true };
     expect(last()).toEqual({ kind: 'result', picture: resultVideo });
   });
 
   it('result stalls: paused card, or the camera picture only if the user agreed to it beforehand', () => {
     const { cameraStatus, tryonStatus, showOriginalOnDrop, video, last } = setup();
     cameraStatus.value = on;
-    tryonStatus.value = { kind: 'on', garment, fresh: false };
+    tryonStatus.value = { kind: 'on', look, fresh: false };
     expect(what(last())).toBe('paused');
     showOriginalOnDrop.value = true;
     expect(last()).toEqual({ kind: 'camera', picture: video });
@@ -65,7 +66,7 @@ describe('output feed', () => {
     cameraStatus.value = on;
     tryonStatus.value = { kind: 'failed', message: 'x' };
     expect(what(last())).toBe('camera');
-    tryonStatus.value = { kind: 'on', garment, fresh: true };
+    tryonStatus.value = { kind: 'on', look, fresh: true };
     cameraStatus.value = { kind: 'off' };
     expect(what(last())).toBe('paused');
   });

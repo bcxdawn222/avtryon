@@ -1,3 +1,4 @@
+import { sha256Hex } from './character.ts';
 import type { Config } from './config.ts';
 import { openTicket, type Ticket } from './ticket.ts';
 
@@ -71,9 +72,16 @@ function plan(req: ProxyRequest, ticket: Ticket, config: Config): Call | ProxyRe
       if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId) || typeof modelId !== 'string' || !SESSION_ID.test(modelId) || !isObject(data)) {
         return BAD_REQUEST;
       }
+      // A tryon ticket may name any listed garment; a character ticket only the picture it was issued for. This guards
+      // the HTTP relay only: commands over RTC go to Xmax directly.
       const params = data.params;
-      if (isObject(params) && 'ref_image_path' in params && !config.garments.some((g) => g.url === params.ref_image_path)) {
-        return fail(400, 'INVALID_REF', '这件衣服不能试穿');
+      if (isObject(params) && 'ref_image_path' in params) {
+        const ref = params.ref_image_path;
+        if (ticket.scope === 'character'
+          ? typeof ref !== 'string' || sha256Hex(ref) !== ticket.refHash
+          : !config.garments.some((g) => g.url === ref)) {
+          return fail(400, 'INVALID_REF', ticket.scope === 'character' ? '只能用这次选的人物图' : '这件衣服不能试穿');
+        }
       }
       return { method: 'POST', path: '/client-event/relay', body, sessionId, modelId };
     }

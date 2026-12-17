@@ -1,11 +1,14 @@
 import { computed, ref } from 'vue';
 
-// The page's client for services/api: invite-code login, balance, garments, tickets. The login token is kept in
-// localStorage; a 401 on any call signs out.
+// The page's client for services/api: invite-code login, balance, garments, character pictures, tickets. The login
+// token is kept in localStorage; a 401 on any call signs out.
 
 export type Me = { readonly name: string; readonly balanceMs: number };
 export type Garment = { readonly id: string; readonly name: string; readonly url: string };
-export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string };
+export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string; readonly scope?: 'tryon' | 'character' };
+export type Character = { readonly id: number; readonly url: string; readonly createdAt: number };
+/** What each picture is confirmed against before upload (compliance section 6); the version goes with the upload. */
+export type Statement = { readonly version: string; readonly text: string };
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -33,13 +36,15 @@ export function createApi(
     storage.removeItem(KEY);
   }
 
-  async function call<T>(method: 'GET' | 'POST', path: string, body?: object): Promise<T> {
+  // A Blob is sent as itself (a picture); any other body as JSON.
+  async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: object | Blob): Promise<T> {
     const headers: Record<string, string> = {};
     if (token.value) headers.Authorization = `Bearer ${token.value}`;
-    if (body) headers['Content-Type'] = 'application/json';
+    if (body instanceof Blob) headers['Content-Type'] = body.type;
+    else if (body) headers['Content-Type'] = 'application/json';
     let res: Response;
     try {
-      res = await fetchImpl(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+      res = await fetchImpl(`${base}${path}`, { method, headers, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined });
     } catch {
       throw new ApiError(0, 'OFFLINE', '连不上 avtryon 服务，检查网络后再试');
     }
@@ -60,7 +65,14 @@ export function createApi(
     },
     me: () => call<Me>('GET', '/me'),
     garments: () => call<Garment[]>('GET', '/garments'),
-    ticket: () => call<IssuedTicket>('POST', '/ticket'),
+    statement: () => call<Statement>('GET', '/characters/statement'),
+    characters: () => call<Character[]>('GET', '/characters'),
+    /** Only after the person confirmed this picture against this statement version. */
+    uploadCharacter: (picture: Blob, statementVersion: string) =>
+      call<Character>('POST', `/characters?statement=${encodeURIComponent(statementVersion)}`, picture),
+    removeCharacter: (id: number) => call<{ ok: true }>('DELETE', `/characters/${id}`),
+    /** A try-on ticket, or with a character id one bound to that picture. */
+    ticket: (character?: number) => call<IssuedTicket>('POST', '/ticket', character === undefined ? undefined : { character }),
     signOut,
   };
 }

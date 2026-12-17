@@ -73,8 +73,8 @@ onMounted(async () => {
       <button v-else :disabled="status.kind === 'opening'" @click="camera.close()">关闭摄像头</button>
       <span class="status" role="status">{{ line }}</span>
     </div>
-    <TryonPanel />
     <div ref="host" class="screen"></div>
+    <TryonPanel />
     <p class="meta">
       对方看到的画面 · 1280×720 · 30fps · 画面：{{ drawn ? DRAWN[drawn] : '…' }} ·
       {{ sharedWithHost ? `已送往虚拟摄像头，读出：${readout ?? '…'}` : '只在本页预览（没有宿主）' }}
@@ -83,7 +83,7 @@ onMounted(async () => {
 </template>
 
 <style>
-.preview { max-width: 960px; }
+.preview { min-width: 0; }
 .controls { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .controls select, .controls button { padding: 6px 12px; border: 1px solid #3c4043; border-radius: 6px; background: #1d2026; color: #e6e6e6; font: inherit; }
 .controls button { cursor: pointer; }

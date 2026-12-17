@@ -30,6 +30,19 @@ CREATE TABLE IF NOT EXISTS session (
   charged_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS session_live ON session (account_id) WHERE state IN ('claimed', 'open');
+-- One row per picture someone confirmed for "become the person in a picture" (plan PR5d, compliance section 6). The row is
+-- written before the upload: who confirmed, the picture's sha256, which statement, when. url stays null until uploaded.
+CREATE TABLE IF NOT EXISTS character_image (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES account(id),
+  image_sha256 TEXT NOT NULL,
+  statement_version TEXT NOT NULL,
+  confirmed_at INTEGER NOT NULL,
+  url TEXT,
+  uploaded_at INTEGER,
+  removed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS character_image_account ON character_image (account_id);
 `;
 
 export function openDb(path: string): Db {
