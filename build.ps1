@@ -62,9 +62,13 @@ function VsGenerator {
     }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path $vswhere) {
-        $version = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property catalog_productLineVersion
+        # catalog_productLineVersion is not always the year (VS 2026 reports 18), so map the major version instead.
+        $years = @{ '16' = '2019'; '17' = '2022'; '18' = '2026' }
         $major = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
-        if ($version -and $major) { return "Visual Studio $($major.Split('.')[0]) $version" }
+        if ($major) {
+            $m = $major.Split('.')[0]
+            if ($years.ContainsKey($m)) { return "Visual Studio $m $($years[$m])" }
+        }
     }
     return 'Visual Studio 17 2022'
 }
