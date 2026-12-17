@@ -9,8 +9,8 @@ import {
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import {
-  addGarment, hasGarmentUrl, listGarments, liveGarmentCount, MAX_GARMENTS, parseGarmentId, parseGarmentKind,
-  parseGarmentName, removeGarment, updateGarment, type GarmentKind,
+  addGarment, hasCatalogGarmentUrl, hasGarmentUrl, listGarments, listPublicCatalogGarments, liveGarmentCount, MAX_GARMENTS,
+  parseGarmentId, parseGarmentKind, parseGarmentName, removeGarment, seedCatalogGarments, updateGarment, type GarmentKind,
 } from './garments.ts';
 import { createForwarder, type Endpoint } from './proxy.ts';
 import { newTicketId, sealTicket, type Scope } from './ticket.ts';
@@ -45,8 +45,15 @@ const fail = (reply: FastifyReply, status: number, code: string, message: string
 export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps) {
   // Behind nginx every socket is 127.0.0.1; rate limits must count the client nginx forwards, and only from it.
   const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy: config.trustProxy.length ? [...config.trustProxy] : false });
+  seedCatalogGarments(db, config.garments, now());
   const book = sqliteBook(db);
-  const forward = createForwarder({ config, book, fetchImpl, now, garmentAllowed: (accountId, url) => hasGarmentUrl(db, accountId, url) });
+  const forward = createForwarder({
+    config,
+    book,
+    fetchImpl,
+    now,
+    garmentAllowed: (accountId, url) => hasCatalogGarmentUrl(db, url) || hasGarmentUrl(db, accountId, url),
+  });
   const loginLimit = limiter(10, 60_000, now);
   const ticketLimit = limiter(6, 60_000, now);
   const uploadLimit = limiter(10, 60 * 60_000, now);
@@ -113,7 +120,7 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
   app.get('/api/garments', async (req, reply) => {
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
-    return [...config.garments, ...listGarments(db, account.id)];
+    return [...listPublicCatalogGarments(db), ...listGarments(db, account.id)];
   });
 
   app.post('/api/garments', { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {

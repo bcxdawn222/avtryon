@@ -57,3 +57,9 @@ export function removeCharacter(db: Db, accountId: number, id: number, now: numb
   return db.prepare('UPDATE character_image SET removed_at = ? WHERE id = ? AND account_id = ? AND removed_at IS NULL')
     .run(now, id, accountId).changes === 1;
 }
+
+/** Admin soft-delete of any account's uploaded character picture. */
+export function removeCharacterAny(db: Db, id: number, now: number): boolean {
+  return db.prepare('UPDATE character_image SET removed_at = ? WHERE id = ? AND url IS NOT NULL AND removed_at IS NULL')
+    .run(now, id).changes === 1;
+}

@@ -1,0 +1,424 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { afterEach, test } from 'node:test';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { createAccount } from '../src/accounts.ts';
+import { adminFail, type AdminContext, type AdminIdentity, type AuditDetail } from '../src/admin/context.ts';
+import type {
+  AccountRow, AuditAction, AuditEntry, CatalogGarment, CreatedAccount, Overview, ResetInvite, SessionList, SessionRow,
+  Settings, UploadRow,
+} from '../src/admin/contract.ts';
+import { registerManage } from '../src/admin/manage.ts';
+import { computePointsRate, samplePoints } from '../src/admin/points.ts';
+import { buildApp } from '../src/app.ts';
+import { markUploaded, recordImage } from '../src/character.ts';
+import { loadConfig, type Config } from '../src/config.ts';
+import { openDb } from '../src/db.ts';
+import { addGarment } from '../src/garments.ts';
+
+// W11 admin management routes + user-side disabled/revoked/catalog behaviors. Xmax and COS are faked.
+
+const PERMANENT = 'uk-permanent-secret-9876';
+const TEMPORARY = 'tk-temporary-test-key';
+const TICKET_SECRET = 's'.repeat(32);
+const UPSTREAM = 'https://up.example/v1';
+const COS_HOST = 'bkt-1.cos.ap-shanghai.myqcloud.com';
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('catalog garment png')]);
+const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('catalog garment jpg')]);
+const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x20, 0x00, 0x00, 0x00]), Buffer.from('WEBP'), Buffer.from('img')]);
+
+const warnings: string[] = [];
+const warnLog = { level: 'warn', stream: { write: (line: string) => void warnings.push(line) } };
+afterEach(() => assert.deepEqual(warnings.splice(0), []));
+
+type AuditRecord = { readonly admin: AdminIdentity | null; readonly action: AuditAction; readonly target: string; readonly detail: AuditDetail };
+type UpstreamCall = { method: string; url: string; headers: Record<string, string>; body: unknown };
+
+const makeConfig = (overrides: Record<string, string | undefined> = {}): Config => loadConfig({
+  TICKET_SECRET,
+  XMAX_API_KEY: PERMANENT,
+  XMAX_API_BASE: UPSTREAM,
+  ALLOWED_ORIGINS: 'https://app.avtryon',
+  GARMENTS: '外套|https://cdn.example/coat.jpg,碎花连衣裙|https://cdn.example/dress.jpg,牛仔裤子|https://cdn.example/jeans.jpg',
+  ...overrides,
+});
+
+function setup(options: { config?: Config; cosDown?: boolean; pointsBalance?: number | string | null; rejectAdmin?: boolean } = {}) {
+  const config = options.config ?? makeConfig();
+  const db = openDb(':memory:');
+  let now = new Date(2026, 11, 17, 14, 0, 0).getTime();
+  let sessions = 0;
+  const calls: UpstreamCall[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ method: init.method!, url, headers: (init.headers ?? {}) as Record<string, string>, body: init.body });
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (url.endsWith('/points/balance')) {
+      if (options.pointsBalance === null) return new Response('boom', { status: 502 });
+      return json({ success: true, data: { currentBalance: options.pointsBalance ?? '1200.5' } });
+    }
+    if (url.endsWith('/cos/sts')) {
+      return json({ data: { credentials: { accessKeyId: 'AKID', secretAccessKey: 'SECRET', sessionToken: 'STS' }, bucket: 'bkt-1', region: 'ap-shanghai', prefix: 'upload/admin/' } });
+    }
+    if (url.startsWith(`https://${COS_HOST}/`)) return new Response(null, { status: options.cosDown ? 403 : 200 });
+    if (url.endsWith('/temporary-api-key')) return json({ data: { temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } });
+    if (url.endsWith('/session')) return json({ success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } });
+    return json({ success: true });
+  }) as typeof fetch;
+
+  const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
+  const admin: AdminIdentity = { id: 1, name: 'boss' };
+  db.prepare(`INSERT INTO admin_user (id, name, password_hash, totp_secret, created_at) VALUES (1, 'boss', 'h', 's', ?)`).run(now);
+  const audits: AuditRecord[] = [];
+  const ctx: AdminContext = {
+    config,
+    db,
+    fetchImpl,
+    now: () => now,
+    async requireAdmin(_req, reply) {
+      if (options.rejectAdmin) return adminFail(reply, 401, 'NOT_SIGNED_IN', '请先登录后台');
+    },
+    adminOf: () => admin,
+    audit(req, who, action, target, detail = {}) {
+      audits.push({ admin: who, action, target, detail });
+      db.prepare('INSERT INTO audit_log (at, admin_id, action, target, detail, ip) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(now, who?.id ?? null, action, target, JSON.stringify(detail), req.ip);
+    },
+  };
+  registerManage(app, ctx);
+  return { app, db, ctx, calls, audits, now: () => now, setNow: (t: number) => (now = t), tick: (ms: number) => (now += ms) };
+}
+
+const signIn = async (app: FastifyInstance, code: string) => {
+  const res = await app.inject({ method: 'POST', url: '/api/login', payload: { code } });
+  return { res, auth: res.statusCode === 200 ? `Bearer ${res.json().token}` : '' };
+};
+
+const rt = (app: FastifyInstance, ticket: string, method: 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
+  app.inject({ method, url, headers: { 'x-api-key': ticket, 'content-type': 'application/json' }, payload: payload ? JSON.stringify(payload) : '' });
+
+test('every manage route enforces requireAdmin preHandler', async () => {
+  const { app, audits } = setup({ rejectAdmin: true });
+  const routes: Array<{ method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; url: string; payload?: object | Buffer; headers?: Record<string, string> }> = [
+    { method: 'GET', url: '/api/admin/overview' },
+    { method: 'GET', url: '/api/admin/accounts' },
+    { method: 'POST', url: '/api/admin/accounts', payload: { name: 'a', hours: 1 } },
+    { method: 'PATCH', url: '/api/admin/accounts/1', payload: { name: 'b' } },
+    { method: 'POST', url: '/api/admin/accounts/1/adjust', payload: { hours: 1 } },
+    { method: 'POST', url: '/api/admin/accounts/1/reset-invite' },
+    { method: 'GET', url: '/api/admin/accounts/1/sessions' },
+    { method: 'GET', url: '/api/admin/sessions' },
+    { method: 'POST', url: '/api/admin/sessions/t1/revoke' },
+    { method: 'GET', url: '/api/admin/garments' },
+    { method: 'POST', url: '/api/admin/garments?name=x&kind=top', payload: PNG, headers: { 'content-type': 'image/png' } },
+    { method: 'PATCH', url: '/api/admin/garments/1', payload: { name: 'y' } },
+    { method: 'DELETE', url: '/api/admin/garments/1' },
+    { method: 'GET', url: '/api/admin/uploads' },
+    { method: 'DELETE', url: '/api/admin/uploads/garment/1' },
+    { method: 'GET', url: '/api/admin/audit' },
+    { method: 'GET', url: '/api/admin/settings' },
+  ];
+  for (const r of routes) {
+    const res = await app.inject(r);
+    assert.equal(res.statusCode, 401, `${r.method} ${r.url} must reject when requireAdmin denies`);
+    assert.equal(res.json().code, 'NOT_SIGNED_IN');
+  }
+  assert.equal(audits.length, 0);
+});
+
+test('accounts: create, list, update, adjust (floor 0), reset-invite, sessions, validation, and secret hygiene', async () => {
+  const { app, audits } = setup();
+  for (const bad of [
+    { name: '', hours: 1 }, { name: '人'.repeat(31), hours: 1 }, { name: 'a', hours: 0 },
+    { name: 'a', hours: 1001 }, { name: 'a', hours: 1, note: '注'.repeat(201) }, { name: 'a', hours: 1, extra: 1 },
+  ]) {
+    assert.equal((await app.inject({ method: 'POST', url: '/api/admin/accounts', payload: bad })).statusCode, 400);
+  }
+
+  const createdRes = await app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: ' 小明 ', hours: 2, note: ' 试用账号 ' } });
+  assert.equal(createdRes.statusCode, 200);
+  const created = createdRes.json() as CreatedAccount;
+  assert.equal(created.account.name, '小明');
+  assert.equal(created.account.note, '试用账号');
+  assert.equal(created.account.balanceMs, 7_200_000);
+  assert.equal(created.account.disabled, false);
+  assert.equal(created.account.live, false);
+  assert.equal(created.account.lastUsedAt, null);
+  assert.ok(created.inviteCode.length >= 8 && !createdRes.body.includes('invite_hash'));
+
+  const listRes = await app.inject({ method: 'GET', url: '/api/admin/accounts' });
+  assert.equal((listRes.json() as AccountRow[]).length, 1);
+  assert.ok(!listRes.body.includes(created.inviteCode) && !listRes.body.includes('invite_hash'));
+
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/admin/accounts/999', payload: { name: '新名' } })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/admin/accounts/abc', payload: { name: '新名' } })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'PATCH', url: `/api/admin/accounts/${created.account.id}`, payload: {} })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'PATCH', url: `/api/admin/accounts/${created.account.id}`, payload: { name: '' } })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'PATCH', url: `/api/admin/accounts/${created.account.id}`, payload: { disabled: 'yes' } })).statusCode, 400);
+  const patched = (await app.inject({ method: 'PATCH', url: `/api/admin/accounts/${created.account.id}`, payload: { name: '大明', note: 'VIP' } })).json() as AccountRow;
+  assert.equal(patched.name, '大明');
+  assert.equal(patched.note, 'VIP');
+
+  assert.equal((await app.inject({ method: 'POST', url: `/api/admin/accounts/${created.account.id}/adjust`, payload: { hours: 0 } })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/admin/accounts/${created.account.id}/adjust`, payload: { hours: -1001 } })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/admin/accounts/999/adjust', payload: { hours: 1 } })).statusCode, 404);
+  assert.equal(((await app.inject({ method: 'POST', url: `/api/admin/accounts/${created.account.id}/adjust`, payload: { hours: 1, reason: '加时' } })).json() as AccountRow).balanceMs, 10_800_000);
+  assert.equal(((await app.inject({ method: 'POST', url: `/api/admin/accounts/${created.account.id}/adjust`, payload: { hours: -10, reason: '清零' } })).json() as AccountRow).balanceMs, 0);
+
+  const firstLogin = await signIn(app, created.inviteCode);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: firstLogin.auth } })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/admin/accounts/999/reset-invite' })).statusCode, 404);
+  const { inviteCode: newCode } = (await app.inject({ method: 'POST', url: `/api/admin/accounts/${created.account.id}/reset-invite` })).json() as ResetInvite;
+  assert.notEqual(newCode, created.inviteCode);
+  assert.equal((await signIn(app, created.inviteCode)).res.statusCode, 401);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: firstLogin.auth } })).statusCode, 401);
+  assert.equal((await signIn(app, newCode)).res.statusCode, 200);
+
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/accounts/999/sessions' })).statusCode, 404);
+  assert.deepEqual((await app.inject({ method: 'GET', url: `/api/admin/accounts/${created.account.id}/sessions` })).json(), []);
+
+  assert.deepEqual(audits.map((a) => a.action), ['account.create', 'account.update', 'account.adjust', 'account.adjust', 'account.reset_invite']);
+  const auditBlob = JSON.stringify(audits);
+  assert.ok(!auditBlob.includes(created.inviteCode) && !auditBlob.includes(newCode));
+});
+
+test('disabling an account blocks login (same 401), invalidates tokens/tickets, and revokes live sessions with upstream DELETE', async () => {
+  const { app, calls, tick } = setup();
+  const created = (await app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: 'alice', hours: 1 } })).json() as CreatedAccount;
+  const { auth } = await signIn(app, created.inviteCode);
+  const ticket = (await app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } })).json().ticket as string;
+  assert.equal((await rt(app, ticket, 'POST', '/api/rt/session', { model: 'x2.1' })).statusCode, 200);
+  tick(15_000);
+  assert.equal(((await app.inject({ method: 'GET', url: '/api/admin/accounts' })).json() as AccountRow[])[0]!.live, true);
+
+  const dis = (await app.inject({ method: 'PATCH', url: `/api/admin/accounts/${created.account.id}`, payload: { disabled: true } })).json() as AccountRow;
+  assert.equal(dis.disabled, true);
+  assert.equal(dis.live, false);
+  assert.equal(dis.balanceMs, 3_600_000 - 15_000);
+
+  const wrongLogin = await app.inject({ method: 'POST', url: '/api/login', payload: { code: 'wrong-code-1234' } });
+  const disabledLogin = await app.inject({ method: 'POST', url: '/api/login', payload: { code: created.inviteCode } });
+  assert.equal(disabledLogin.statusCode, 401);
+  assert.deepEqual(disabledLogin.json(), wrongLogin.json());
+
+  for (const req of [
+    { method: 'GET' as const, url: '/api/me' }, { method: 'GET' as const, url: '/api/me/usage' },
+    { method: 'GET' as const, url: '/api/garments' }, { method: 'GET' as const, url: '/api/characters' },
+    { method: 'POST' as const, url: '/api/ticket' },
+  ]) {
+    assert.equal((await app.inject({ ...req, headers: { authorization: auth } })).statusCode, 401);
+  }
+
+  const beat = await rt(app, ticket, 'PUT', '/api/rt/session/sess-1/heartbeat');
+  assert.equal(beat.statusCode, 403);
+  assert.deepEqual(beat.json(), { success: false, code: 'SESSION_REVOKED', message: '管理员已停止这次实时生成' });
+  assert.equal(`${calls.at(-1)!.method} ${calls.at(-1)!.url} ${calls.at(-1)!.headers['X-Api-Key']}`, `DELETE ${UPSTREAM}/session/sess-1 ${TEMPORARY}`);
+
+  assert.equal((await app.inject({ method: 'PATCH', url: `/api/admin/accounts/${created.account.id}`, payload: { disabled: false } })).statusCode, 200);
+  assert.equal((await signIn(app, created.inviteCode)).res.statusCode, 200);
+});
+
+test('sessions: list live & recent, revoke settles time, next heartbeat and relay return 403 and send upstream DELETE', async () => {
+  const { app, db, calls, audits, tick } = setup();
+  const created = (await app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: 'bob', hours: 1 } })).json() as CreatedAccount;
+  const { auth } = await signIn(app, created.inviteCode);
+  const ticket = (await app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } })).json().ticket as string;
+  assert.equal((await rt(app, ticket, 'POST', '/api/rt/session', { model: 'x2.1' })).statusCode, 200);
+  tick(20_000);
+
+  const list = (await app.inject({ method: 'GET', url: '/api/admin/sessions' })).json() as SessionList;
+  assert.equal(list.live.length, 1);
+  assert.equal(list.live[0]!.accountName, 'bob');
+  const ticketId = list.live[0]!.ticketId;
+
+  assert.equal((await app.inject({ method: 'POST', url: '/api/admin/sessions/no-such/revoke' })).statusCode, 404);
+  const revoked = (await app.inject({ method: 'POST', url: `/api/admin/sessions/${ticketId}/revoke` })).json() as SessionRow;
+  assert.equal(revoked.state, 'closed');
+  assert.equal(revoked.revoked, true);
+  assert.equal(revoked.chargedMs, 20_000);
+  assert.equal((db.prepare('SELECT balance_ms FROM account WHERE id = ?').get(created.account.id) as { balance_ms: number }).balance_ms, 3_600_000 - 20_000);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/admin/sessions/${ticketId}/revoke` })).statusCode, 409);
+
+  const beat = await rt(app, ticket, 'PUT', '/api/rt/session/sess-1/heartbeat');
+  assert.equal(beat.statusCode, 403);
+  assert.deepEqual(beat.json(), { success: false, code: 'SESSION_REVOKED', message: '管理员已停止这次实时生成' });
+  assert.equal(`${calls.at(-1)!.method} ${calls.at(-1)!.url} ${calls.at(-1)!.headers['X-Api-Key']}`, `DELETE ${UPSTREAM}/session/sess-1 ${TEMPORARY}`);
+
+  const relayRes = await rt(app, ticket, 'POST', '/api/rt/client-event/relay', { sessionId: 'sess-1', modelId: 'model-1', data: { event: 'ping' } });
+  assert.equal(relayRes.statusCode, 403);
+  assert.equal(relayRes.json().code, 'SESSION_REVOKED');
+  assert.equal(`${calls.at(-1)!.method} ${calls.at(-1)!.url}`, `DELETE ${UPSTREAM}/session/sess-1`);
+
+  const after = (await app.inject({ method: 'GET', url: '/api/admin/sessions' })).json() as SessionList;
+  assert.equal(after.live.length, 0);
+  assert.equal(after.recent[0]!.revoked, true);
+  assert.equal(((await app.inject({ method: 'GET', url: `/api/admin/accounts/${created.account.id}/sessions` })).json() as SessionRow[])[0]!.ticketId, ticketId);
+  assert.equal(audits.at(-1)!.action, 'session.revoke');
+});
+
+test('catalog garments: seeded once with guessed kind, admin CRUD, user list c<id>, and relay whitelist honors enabled/removed', async () => {
+  const { app, db, audits } = setup();
+  const initial = (await app.inject({ method: 'GET', url: '/api/admin/garments' })).json() as CatalogGarment[];
+  assert.deepEqual(initial.map((g) => [g.name, g.kind, g.sort, g.enabled]), [
+    ['外套', 'top', 0, true], ['碎花连衣裙', 'dress', 1, true], ['牛仔裤子', 'bottom', 2, true],
+  ]);
+
+  buildApp({ config: makeConfig(), db, fetchImpl: (async () => new Response('{}')) as typeof fetch, now: () => 1_800_000_000_000 });
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/garments' })).json().length, 3);
+
+  const user = createAccount(db, 'u1', 3_600_000, 1_800_000_000_000);
+  const { auth } = await signIn(app, user.inviteCode);
+  assert.deepEqual((await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: auth } })).json(), [
+    { id: 'c1', name: '外套', url: 'https://cdn.example/coat.jpg', kind: 'top' },
+    { id: 'c2', name: '碎花连衣裙', url: 'https://cdn.example/dress.jpg', kind: 'dress' },
+    { id: 'c3', name: '牛仔裤子', url: 'https://cdn.example/jeans.jpg', kind: 'bottom' },
+  ]);
+
+  assert.equal((await app.inject({ method: 'POST', url: '/api/admin/garments?name=&kind=top', headers: { 'content-type': 'image/png' }, payload: PNG })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/admin/garments?name=西装&kind=hat', headers: { 'content-type': 'image/png' }, payload: PNG })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/admin/garments?name=西装&kind=top', headers: { 'content-type': 'image/jpeg' }, payload: PNG })).statusCode, 415);
+
+  const uploaded = (await app.inject({
+    method: 'POST', url: `/api/admin/garments?name=${encodeURIComponent('黑西装')}&kind=top`,
+    headers: { 'content-type': 'image/webp' }, payload: WEBP,
+  })).json() as CatalogGarment;
+  assert.match(uploaded.url, new RegExp(`^https://${COS_HOST.replace(/\./g, '\\.')}/upload/admin/`));
+  assert.equal((await setup({ cosDown: true }).app.inject({
+    method: 'POST', url: `/api/admin/garments?name=${encodeURIComponent('白衫')}&kind=top`, headers: { 'content-type': 'image/jpeg' }, payload: JPG,
+  })).statusCode, 502);
+
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/admin/garments/999', payload: { enabled: false } })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/admin/garments/1', payload: {} })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/admin/garments/1', payload: { sort: 1.5 } })).statusCode, 400);
+  assert.equal(((await app.inject({ method: 'PATCH', url: '/api/admin/garments/1', payload: { enabled: false } })).json() as CatalogGarment).enabled, false);
+  await app.inject({ method: 'PATCH', url: `/api/admin/garments/${uploaded.id}`, payload: { name: '藏青西装', kind: 'dress', sort: -1 } });
+
+  assert.deepEqual(((await app.inject({ method: 'GET', url: '/api/admin/garments' })).json() as CatalogGarment[]).map((g) => g.name), ['藏青西装', '外套', '碎花连衣裙', '牛仔裤子']);
+  assert.deepEqual(((await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: auth } })).json() as Array<{ name: string }>).map((g) => g.name), ['藏青西装', '碎花连衣裙', '牛仔裤子']);
+
+  const ticket = (await app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } })).json().ticket as string;
+  await rt(app, ticket, 'POST', '/api/rt/session', { model: 'x2.1' });
+  const relayUrl = (url: string) => rt(app, ticket, 'POST', '/api/rt/client-event/relay', { sessionId: 'sess-1', modelId: 'model-1', data: { params: { ref_image_path: url } } });
+  assert.equal((await relayUrl(uploaded.url)).statusCode, 200);
+  assert.equal((await relayUrl('https://cdn.example/dress.jpg')).statusCode, 200);
+  assert.equal((await relayUrl('https://cdn.example/coat.jpg')).statusCode, 400, 'disabled catalog garment rejected by relay');
+
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/garments/2' })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/garments/2' })).statusCode, 404);
+  assert.equal((await relayUrl('https://cdn.example/dress.jpg')).statusCode, 400);
+
+  for (const id of [1, 3, uploaded.id]) assert.equal((await app.inject({ method: 'DELETE', url: `/api/admin/garments/${id}` })).statusCode, 200);
+  buildApp({ config: makeConfig(), db, fetchImpl: (async () => new Response('{}')) as typeof fetch, now: () => 1_800_000_000_000 });
+  assert.deepEqual((await app.inject({ method: 'GET', url: '/api/admin/garments' })).json(), []);
+  assert.ok(['garment.create', 'garment.update', 'garment.delete'].every((act) => audits.some((a) => a.action === act)));
+});
+
+test('user uploads: list with filters (accountId, kind, removed) and soft-delete', async () => {
+  const { app, db, audits, now } = setup();
+  const a1 = createAccount(db, 'alice', 3_600_000, now());
+  const a2 = createAccount(db, 'bob', 3_600_000, now());
+  addGarment(db, a1.id, { name: '白衬衫', kind: 'top', url: 'https://cos.example/g1.png', imageSha256: 'h1', now: now() + 100 });
+  const c1 = recordImage(db, a1.id, 'ch1', now() + 200);
+  markUploaded(db, c1, 'https://cos.example/c1.png', now() + 200);
+  recordImage(db, a1.id, 'ch-fail', now() + 250);
+  addGarment(db, a2.id, { name: '黑裙', kind: 'dress', url: 'https://cos.example/g2.png', imageSha256: 'h2', now: now() + 300 });
+
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/uploads?accountId=abc' })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/uploads?kind=other' })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/uploads?removed=2' })).statusCode, 400);
+
+  const all = (await app.inject({ method: 'GET', url: '/api/admin/uploads' })).json() as UploadRow[];
+  assert.deepEqual(all.map((u) => [u.kind, u.accountName, u.name, u.removed]), [
+    ['garment', 'bob', '黑裙', false], ['character', 'alice', `人物图 #${c1}`, false], ['garment', 'alice', '白衬衫', false],
+  ]);
+  const aliceChars = (await app.inject({ method: 'GET', url: `/api/admin/uploads?accountId=${a1.id}&kind=character` })).json() as UploadRow[];
+  assert.deepEqual(aliceChars.map((u) => u.url), ['https://cos.example/c1.png']);
+
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/uploads/other/1' })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/uploads/garment/999' })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/uploads/garment/1' })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/uploads/garment/1' })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'DELETE', url: `/api/admin/uploads/character/${c1}` })).statusCode, 200);
+
+  assert.deepEqual(((await app.inject({ method: 'GET', url: '/api/admin/uploads?removed=0' })).json() as UploadRow[]).map((u) => u.name), ['黑裙']);
+  assert.equal(((await app.inject({ method: 'GET', url: '/api/admin/uploads?removed=1' })).json() as UploadRow[]).length, 2);
+  assert.deepEqual(audits.map((a) => a.action), ['upload.remove', 'upload.remove']);
+});
+
+test('points rate calculation skips recharge intervals and sampler prunes > 30d snapshots', async () => {
+  const h = 3_600_000;
+  assert.equal(computePointsRate([]), null);
+  assert.equal(computePointsRate([{ at: 0, balance: 1000 }]), null);
+  assert.equal(computePointsRate([{ at: 0, balance: 1000 }, { at: h, balance: 900 }, { at: 2 * h, balance: 800 }]), 100);
+  assert.equal(computePointsRate([{ at: 0, balance: 500 }, { at: h, balance: 400 }, { at: 2 * h, balance: 1400 }, { at: 3 * h, balance: 1200 }]), 150);
+  assert.equal(computePointsRate([{ at: 0, balance: 100 }, { at: h, balance: 600 }]), null);
+  assert.equal(computePointsRate([{ at: 0, balance: 500 }, { at: 2 * h, balance: 500 }]), 0);
+
+  const { db, ctx, calls, now } = setup({ pointsBalance: '987.5' });
+  db.prepare('INSERT INTO points_snapshot (at, balance) VALUES (?, ?)').run(now() - 31 * 86_400_000, 5000);
+  db.prepare('INSERT INTO points_snapshot (at, balance) VALUES (?, ?)').run(now() - 29 * 86_400_000, 4000);
+  assert.equal(await samplePoints(ctx), 987.5);
+  assert.equal(calls.at(-1)!.url, `${UPSTREAM}/points/balance`);
+  assert.equal(calls.at(-1)!.headers['X-Api-Key'], PERMANENT);
+  const rows = db.prepare('SELECT balance FROM points_snapshot ORDER BY at ASC').all() as { balance: number }[];
+  assert.deepEqual(rows.map((r) => r.balance), [4000, 987.5]);
+  assert.equal(await samplePoints(setup({ pointsBalance: null }).ctx), null);
+});
+
+test('overview, audit list, settings, and bare registerManage', async () => {
+  const downOv = (await setup({ pointsBalance: null }).app.inject({ method: 'GET', url: '/api/admin/overview' })).json() as Overview;
+  assert.equal(downOv.pointsBalance, null);
+  assert.equal(downOv.hoursLeft, null);
+  assert.equal(((await setup({ pointsBalance: 800 }).app.inject({ method: 'GET', url: '/api/admin/overview' })).json() as Overview).pointsBalance, 800);
+
+  const { app, db, now } = setup();
+  const t = now();
+  const h = 3_600_000;
+  for (const [at, bal] of [[t - 8 * 86_400_000, 9999], [t - 48 * h, 2000], [t - 3 * h, 500], [t - 2 * h, 400], [t - h, 800], [t, 600]] as const) {
+    db.prepare('INSERT INTO points_snapshot (at, balance) VALUES (?, ?)').run(at, bal);
+  }
+  const a1 = createAccount(db, 'a1', 3_600_000, t);
+  const a2 = createAccount(db, 'a2', 3_600_000, t);
+  db.prepare('UPDATE account SET disabled_at = ? WHERE id = ?').run(t, a2.id);
+  db.prepare(`INSERT INTO session (ticket_id, account_id, state, claimed_at, started_at, last_beat_at, charged_ms) VALUES ('s-today', ?, 'open', ?, ?, ?, 10000)`).run(a1.id, t - 60_000, t - 60_000, t - 50_000);
+  db.prepare(`INSERT INTO session (ticket_id, account_id, state, claimed_at, started_at, last_beat_at, closed_at, charged_ms) VALUES ('s-yest', ?, 'closed', ?, ?, ?, ?, 30000)`).run(a1.id, t - 30 * h, t - 30 * h, t - 30 * h + 30_000, t - 30 * h + 30_000);
+  db.prepare(`INSERT INTO session (ticket_id, account_id, state, claimed_at, started_at, last_beat_at, closed_at, charged_ms) VALUES ('s-old', ?, 'closed', ?, ?, ?, ?, 99000)`).run(a1.id, t - 10 * 86_400_000, t - 10 * 86_400_000, t - 10 * 86_400_000, t - 10 * 86_400_000);
+  for (let i = 1; i <= 12; i += 1) {
+    db.prepare('INSERT INTO audit_log (at, admin_id, action, target, detail, ip) VALUES (?, 1, ?, ?, ?, ?)').run(t + i, 'account.update', String(i), JSON.stringify({ step: i }), '127.0.0.1');
+  }
+  db.prepare('INSERT INTO audit_log (at, admin_id, action, target, detail, ip) VALUES (?, NULL, ?, ?, ?, ?)').run(t + 99, 'admin.login_failed', 'boss', '{}', '10.0.0.2');
+
+  const ov = (await app.inject({ method: 'GET', url: '/api/admin/overview' })).json() as Overview;
+  assert.equal(ov.pointsBalance, 600);
+  assert.equal(ov.pointsPerHour, 150);
+  assert.equal(ov.hoursLeft, 4);
+  assert.equal(ov.pointsHistory.length, 5);
+  assert.equal(ov.liveSessions, 1);
+  assert.equal(ov.usedTodayMs, 10_000);
+  assert.equal(ov.used7dMs, 40_000);
+  assert.deepEqual(ov.accounts, { total: 2, disabled: 1 });
+  assert.equal(ov.recentAudit.length, 10);
+  assert.equal(ov.recentAudit[0]!.admin, null);
+
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/audit?action=bogus' })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/audit?limit=0' })).statusCode, 400);
+  const filtered = (await app.inject({ method: 'GET', url: '/api/admin/audit?action=admin.login_failed&limit=999' })).json() as AuditEntry[];
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0]!.action, 'admin.login_failed');
+
+  const settingsRes = await app.inject({ method: 'GET', url: '/api/admin/settings' });
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  assert.deepEqual(settingsRes.json() as Settings, {
+    model: 'x2.1', keyExpireSeconds: 900, keyPointsLimit: 600, xmaxHost: 'up.example', xmaxKeyLast4: '9876', version: pkg.version,
+  });
+  assert.ok(!settingsRes.body.includes(PERMANENT) && !settingsRes.body.includes(TICKET_SECRET));
+  const noKey = (await setup({ config: makeConfig({ XMAX_API_KEY: '', XMAX_API_BASE: '' }) }).app.inject({ method: 'GET', url: '/api/admin/settings' })).json() as Settings;
+  assert.equal(noKey.xmaxHost, '');
+  assert.equal(noKey.xmaxKeyLast4, null);
+
+  const bare = Fastify({ logger: warnLog });
+  registerManage(bare, {
+    config: makeConfig(), db: openDb(':memory:'), fetchImpl: (async () => new Response('{}')) as typeof fetch,
+    now: () => t, async requireAdmin() {}, adminOf: () => ({ id: 1, name: 'boss' }), audit() {},
+  });
+  assert.equal((await bare.inject({ method: 'POST', url: '/api/admin/garments?name=x&kind=top', headers: { 'content-type': 'image/png' }, payload: Buffer.from('not-png') })).statusCode, 415);
+});

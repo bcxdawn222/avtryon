@@ -1,9 +1,17 @@
-import type { Db } from './db.ts';
+import type { Garment } from './config.ts';
+import { transaction, type Db } from './db.ts';
 
-// User-uploaded garments (W4): each account may store up to 50 own items alongside config garments.
-// Public ids use an "m" prefix (m1, m2, ...) so they stay distinct from configured garments (g1, g2, ...).
+// User-uploaded garments (W4) and public catalog garments (W11).
+// User ids use an "m" prefix (m1, m2, ...); catalog ids use a "c" prefix (c1, c2, ...).
 
 export type GarmentKind = 'top' | 'bottom' | 'dress';
+
+export type PublicCatalogGarment = {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly kind: GarmentKind;
+};
 
 export type UserGarment = {
   readonly id: string;
@@ -83,6 +91,44 @@ export function updateGarment(
 export function removeGarment(db: Db, accountId: number, id: number, now: number): boolean {
   return db.prepare('UPDATE garment_image SET removed_at = ? WHERE id = ? AND account_id = ? AND removed_at IS NULL')
     .run(now, id, accountId).changes === 1;
+}
+
+/** Infers kind from a garment name, matching apps/ui promptFor. */
+export function guessGarmentKind(name: string): GarmentKind {
+  if (/连衣裙|连体|套装/.test(name)) return 'dress';
+  if (/下装|裤子|裤装|半身裙/.test(name)) return 'bottom';
+  return 'top';
+}
+
+/** Imports config.garments into catalog_garment once when the table is completely empty. */
+export function seedCatalogGarments(db: Db, garments: readonly Garment[], now: number): number {
+  if (garments.length === 0) return 0;
+  return transaction(db, () => {
+    const existing = (db.prepare('SELECT count(*) AS n FROM catalog_garment').get() as { n: number }).n;
+    if (existing > 0) return 0;
+    const insert = db.prepare(`INSERT INTO catalog_garment (name, kind, url, sort, enabled, created_at)
+      VALUES (?, ?, ?, ?, 1, ?)`);
+    for (let i = 0; i < garments.length; i += 1) {
+      const g = garments[i]!;
+      insert.run(g.name, guessGarmentKind(g.name), g.url, i, now);
+    }
+    return garments.length;
+  });
+}
+
+export function listPublicCatalogGarments(db: Db): PublicCatalogGarment[] {
+  const rows = db.prepare(`SELECT id, name, kind, url FROM catalog_garment
+    WHERE enabled = 1 AND removed_at IS NULL ORDER BY sort ASC, id ASC`).all() as GarmentRow[];
+  return rows.map((r) => ({ id: `c${r.id}`, name: r.name, url: r.url, kind: r.kind }));
+}
+
+export function hasCatalogGarmentUrl(db: Db, url: string): boolean {
+  const row = db.prepare('SELECT 1 FROM catalog_garment WHERE url = ? AND enabled = 1 AND removed_at IS NULL LIMIT 1').get(url);
+  return row !== undefined;
+}
+
+export function removeGarmentAny(db: Db, id: number, now: number): boolean {
+  return db.prepare('UPDATE garment_image SET removed_at = ? WHERE id = ? AND removed_at IS NULL').run(now, id).changes === 1;
 }
 
 /** Whether url belongs to a live garment uploaded by this account. */

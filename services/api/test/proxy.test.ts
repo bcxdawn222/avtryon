@@ -53,7 +53,7 @@ function setup(options: {
     book,
     fetchImpl: up.fetchImpl,
     now: () => now,
-    garmentAllowed: options.garmentAllowed ?? (() => false),
+    garmentAllowed: options.garmentAllowed ?? ((_accountId, url) => url === GARMENT),
   });
   const ticket: Ticket = {
     key: 'tk-raw-temporary', accountId: options.accountId ?? 1, expiresAt: options.expiresAt ?? NOW + 60_000, model: 'x2.1', id: newTicketId(),
@@ -149,7 +149,7 @@ test('a try-on ticket relays garments approved by garmentAllowed for its own acc
   const checked: Array<[number, string]> = [];
   const garmentAllowed = (accountId: number, url: string) => {
     checked.push([accountId, url]);
-    return accountId === 42 && url === OWN;
+    return url === GARMENT || (accountId === 42 && url === OWN);
   };
   const { send, calls } = setup({ accountId: 42, garmentAllowed });
   await send(openSession);
@@ -157,7 +157,7 @@ test('a try-on ticket relays garments approved by garmentAllowed for its own acc
   assert.equal((await relay(OWN)).status, 200);
   assert.equal((await relay(OTHER)).status, 400);
   assert.equal((await relay(GARMENT)).status, 200);
-  assert.deepEqual(checked, [[42, OWN], [42, OTHER]]);
+  assert.deepEqual(checked, [[42, OWN], [42, OTHER], [42, GARMENT]]);
   assert.equal(calls.length, 3);
 
   const wrongAccount = setup({ accountId: 7, garmentAllowed });

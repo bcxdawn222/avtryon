@@ -29,6 +29,8 @@ export interface SessionBook {
   bind(ticket: Ticket, sessionId: string, modelId: string | null, now: number): void;
   /** With a modelId, also that it is the instance this session runs on. */
   owns(ticket: Ticket, sessionId: string, modelId?: string): boolean;
+  /** Whether this ticket's session was revoked by an admin or its account was disabled while live. */
+  revoked?(ticket: Ticket, sessionId: string, modelId?: string): boolean;
   heartbeat(ticket: Ticket, sessionId: string, now: number): { readonly exhausted: boolean };
   close(ticket: Ticket, sessionId: string, now: number): void;
 }
@@ -59,7 +61,7 @@ const fail = (status: number, code: string, message: string): ProxyResponse => (
 
 const BAD_REQUEST = fail(400, 'BAD_REQUEST', '参数不正确');
 
-function plan(req: ProxyRequest, ticket: Ticket, config: Config, garmentAllowed: (accountId: number, url: string) => boolean): Call | ProxyResponse {
+function plan(req: ProxyRequest, ticket: Ticket, garmentAllowed: (accountId: number, url: string) => boolean): Call | ProxyResponse {
   const body = req.body;
   switch (req.endpoint) {
     case 'session':
@@ -80,7 +82,7 @@ function plan(req: ProxyRequest, ticket: Ticket, config: Config, garmentAllowed:
         const ref = params.ref_image_path;
         const allowed = ticket.scope === 'character'
           ? typeof ref === 'string' && sha256Hex(ref) === ticket.refHash
-          : typeof ref === 'string' && (config.garments.some((g) => g.url === ref) || garmentAllowed(ticket.accountId, ref));
+          : typeof ref === 'string' && garmentAllowed(ticket.accountId, ref);
         if (!allowed) {
           return fail(400, 'INVALID_REF', ticket.scope === 'character' ? '只能用这次选的人物图' : '这件衣服不能试穿');
         }
@@ -131,10 +133,14 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
     const opened = openTicket(config.ticketSecret, req.token, now(), grace);
     if (!opened.ok) return fail(401, 'INVALID_TICKET', '试穿凭证无效或已过期');
     const ticket = opened.ticket;
-    const call = plan(req, ticket, config, garmentAllowed);
+    const call = plan(req, ticket, garmentAllowed);
     if ('status' in call) return call;
     if (req.endpoint === 'session') {
       if (!book.claim(ticket, now())) return fail(409, 'SESSION_BOUND', '这张凭证已经建过会话');
+    } else if ((req.endpoint === 'heartbeat' || req.endpoint === 'relay') && book.revoked?.(ticket, call.sessionId, call.modelId)) {
+      await upstream(ticket, { method: 'DELETE', path: `/session/${encodeURIComponent(call.sessionId)}`, body: undefined }).catch(() => undefined);
+      book.close(ticket, call.sessionId, now());
+      return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
     } else if (!book.owns(ticket, call.sessionId, call.modelId)) {
       return fail(403, 'NOT_YOUR_SESSION', '没有权限');
     }

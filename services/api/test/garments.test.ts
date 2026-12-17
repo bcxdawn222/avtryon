@@ -122,7 +122,7 @@ test('uploaded garments appear newest-first after config garments and stay priva
 
   const list = (await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: auth } })).json();
   assert.deepEqual(list, [
-    { id: 'g1', name: '外套', url: GARMENT },
+    { id: 'c1', name: '外套', url: GARMENT, kind: 'top' },
     g2,
     g1,
   ]);
@@ -132,7 +132,7 @@ test('uploaded garments appear newest-first after config garments and stay priva
   const other = createAccount(db, 'other', 3_600_000, 1_800_000_000_000);
   const otherAuth = await signIn(app, other.inviteCode);
   const otherList = (await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: otherAuth } })).json();
-  assert.deepEqual(otherList, [{ id: 'g1', name: '外套', url: GARMENT }]);
+  assert.deepEqual(otherList, [{ id: 'c1', name: '外套', url: GARMENT, kind: 'top' }]);
 });
 
 test('only the owner can rename, re-categorize, or delete an uploaded garment; config garments stay immutable', async () => {
@@ -144,8 +144,8 @@ test('only the owner can rename, re-categorize, or delete an uploaded garment; c
   const otherAuth = await signIn(app, other.inviteCode);
   assert.equal((await app.inject({ method: 'PATCH', url: `/api/garments/${uploaded.id}`, headers: { authorization: otherAuth }, payload: { name: '偷改' } })).statusCode, 404);
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/garments/${uploaded.id}`, headers: { authorization: otherAuth } })).statusCode, 404);
-  assert.equal((await app.inject({ method: 'PATCH', url: '/api/garments/g1', headers: { authorization: auth }, payload: { name: '改配置' } })).statusCode, 404);
-  assert.equal((await app.inject({ method: 'DELETE', url: '/api/garments/g1', headers: { authorization: auth } })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/garments/c1', headers: { authorization: auth }, payload: { name: '改配置' } })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/garments/c1', headers: { authorization: auth } })).statusCode, 404);
 
   // Validation on PATCH
   assert.equal((await app.inject({ method: 'PATCH', url: `/api/garments/${uploaded.id}`, headers: { authorization: auth }, payload: {} })).statusCode, 400);
@@ -187,7 +187,7 @@ test('relay allows own live uploaded garment, denies other accounts and deleted 
   // Soft-delete removes it from list and immediately stops relay from accepting it.
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/garments/${uploaded.id}`, headers: { authorization: auth } })).statusCode, 200);
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/garments/${uploaded.id}`, headers: { authorization: auth } })).statusCode, 404);
-  assert.deepEqual((await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: auth } })).json(), [{ id: 'g1', name: '外套', url: GARMENT }]);
+  assert.deepEqual((await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: auth } })).json(), [{ id: 'c1', name: '外套', url: GARMENT, kind: 'top' }]);
   assert.equal((await relay(app, ticket, 'sess-1', 'model-1', uploaded.url)).statusCode, 400);
   const stored = rows() as { removed_at: number | null }[];
   assert.equal(stored.length, 1);
