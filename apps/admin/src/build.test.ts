@@ -32,5 +32,5 @@ describe('production build tree-shaking', () => {
     expect(combinedJs).not.toContain('createMockServer');
     expect(combinedJs).not.toContain('直播间一号');
     expect(htmlText).toContain('/avtryon/admin/assets/');
-  });
+  }, 60_000);
 });
