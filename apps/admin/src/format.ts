@@ -45,6 +45,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'admin.login_failed': '登录失败',
   'admin.logout': '退出登录',
   'admin.password': '修改密码',
+  'admin.password_failed': '修改密码失败',
   'account.create': '新建账号',
   'account.adjust': '调整时长',
   'account.update': '更新账号',
