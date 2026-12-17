@@ -154,7 +154,7 @@ export function createEffectStage(
       gl.uniform1f(at.smoothing, u.smoothing);
       gl.uniform1f(at.whiten, u.whiten);
       gl.uniform1f(at.rosy, u.rosy);
-      gl.uniform1f(at.clarity, u.clarity * Math.min(1, Math.min(size.width, size.height) / 1080));
+      gl.uniform1f(at.clarity, u.clarity * Math.min(1, Math.min(crop.width, crop.height) / 1080));
       gl.uniform1f(at.brightness, u.brightness);
       gl.uniform1f(at.contrast, u.contrast);
       gl.uniform1f(at.saturation, u.saturation);

@@ -30,9 +30,28 @@ function device(modes: Mode[], controls: object = {}) {
 
 const hd: Mode = [1280, 720, 30];
 const full: Mode = [1920, 1080, 30];
+const quad: Mode = [2560, 1440, 30];
 const ultra: Mode = [3840, 2160, 30];
 
 describe('native capture modes', () => {
+  it('compares only requested and delivered video fields without device identifiers', async () => {
+    const { track } = device([hd]);
+    const requested = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { min: 24, ideal: 30 } };
+    vi.spyOn(track, 'getConstraints').mockReturnValue({ ...requested, deviceId: 'private' });
+    vi.mocked(track.getSettings).mockReturnValue({ width: 1280, height: 720, frameRate: 30, deviceId: 'private', groupId: 'private' });
+    const info = vi.spyOn(console, 'info');
+    try {
+      await configureCamera(track, () => true);
+      expect(info.mock.calls).toEqual([['camera opened', {
+        requested: { ...requested, resizeMode: 'not requested' },
+        actual: { width: 1280, height: 720, frameRate: 30, resizeMode: 'not reported' },
+      }]]);
+    } finally {
+      info.mockRestore();
+      track.stop();
+    }
+  });
+
   it.each([
     ['720p only', [hd], 'landscape', hd],
     ['1080p', [hd, full], 'landscape', full],
@@ -79,33 +98,90 @@ describe('native capture modes', () => {
   });
 });
 
+function cadence(...modes: Mode[]) {
+  const { track, apply } = device(modes);
+  const video = document.createElement('video');
+  Object.defineProperty(video, 'paused', { value: false });
+  let id = 0;
+  const request = vi.spyOn(video, 'requestVideoFrameCallback').mockImplementation(() => ++id);
+  const cancel = vi.spyOn(video, 'cancelVideoFrameCallback');
+  const stop = monitorCamera(video, track);
+  let count = 0;
+  let time = 0;
+  function advance(frames: number, elapsed = 1000) {
+    count += frames;
+    time += elapsed;
+    request.mock.calls.at(-1)![0](time, {
+      presentationTime: time, presentedFrames: count, mediaTime: time / 1000, expectedDisplayTime: time, width: 1920, height: 1080,
+    });
+  }
+  return { track, apply, request, cancel, stop, advance };
+}
+
 describe('capture cadence', () => {
-  it('counts real presentations, resets on recovery, downgrades once and cancels on cleanup', async () => {
-    const { track, apply } = device([full, hd]);
-    const video = document.createElement('video');
-    Object.defineProperty(video, 'paused', { value: false });
-    const request = vi.spyOn(video, 'requestVideoFrameCallback').mockReturnValue(42);
-    const cancel = vi.spyOn(video, 'cancelVideoFrameCallback');
-    const stop = monitorCamera(video, track);
-    let count = 0;
-    let time = 0;
-    function advance(frames: number) {
-      count += frames;
-      time += 1000;
-      request.mock.calls.at(-1)![0](time, {
-        presentationTime: time, presentedFrames: count, mediaTime: time / 1000, expectedDisplayTime: time, width: 1920, height: 1080,
-      });
-    }
+  it('resets at 24 fps and counts long stalls toward three continuous seconds', async () => {
+    const { track, apply, request, stop, advance } = cadence(full, hd);
     for (const fps of [30, 20, 20, 24, 20, 20]) advance(fps);
     expect(apply).not.toHaveBeenCalled();
-    advance(20);
-    await Promise.resolve();
+    advance(1, 1500);
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(track.getSettings().width).toBe(1280);
     expect(request).toHaveBeenCalledTimes(7);
-    stop();
-    expect(cancel).toHaveBeenCalledWith(42);
-    advance(20);
+    advance(1, 4000);
     expect(apply).toHaveBeenCalledTimes(1);
+    stop();
+    track.stop();
+  });
+
+  it('restarts sampling at each actual mode and stops at 720p', async () => {
+    const { track, apply, request, stop, advance } = cadence(ultra, quad, full, hd, [640, 360, 30]);
+    for (const [index, mode] of [quad, full, hd].entries()) {
+      for (const fps of [30, 20, 20]) advance(fps);
+      expect(apply).toHaveBeenCalledTimes(index);
+      advance(20);
+      expect(request).toHaveBeenCalledTimes(4 * (index + 1));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(track.getSettings()).toMatchObject({ width: mode[0], height: mode[1] });
+    }
+    expect(apply).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledTimes(12);
+    stop();
+    track.stop();
+  });
+
+  it('does not start below the floor or retry unsupported lower modes', async () => {
+    const lowest = cadence(hd, [640, 480, 30]);
+    expect(lowest.request).not.toHaveBeenCalled();
+    lowest.stop();
+    lowest.track.stop();
+    const { track, request, stop, advance } = cadence(full);
+    for (const fps of [30, 20, 20, 20]) advance(fps);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(track.getSettings().width).toBe(1920);
+    stop();
+    track.stop();
+  });
+
+  it('cancels the pending frame on switch and ignores its stale callback', () => {
+    const { track, apply, request, cancel, stop, advance } = cadence(full, hd);
+    for (const fps of [30, 20, 20]) advance(fps);
+    stop();
+    expect(cancel).toHaveBeenCalledWith(4);
+    advance(1, 3000);
+    expect(apply).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(4);
+    track.stop();
+  });
+
+  it('cannot overlap mode changes or rearm a closed monitor after applyConstraints resolves', async () => {
+    const { track, apply, request, stop, advance } = cadence(ultra, quad, full, hd);
+    for (const fps of [30, 20, 20, 20]) advance(fps);
+    advance(1, 3000);
+    stop();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(4);
     track.stop();
   });
 });

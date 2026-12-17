@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BEAUTY, toEffectUniforms } from '../beauty/beauty';
 import { applyEffectCpu } from './effect-reference';
 
@@ -66,6 +66,34 @@ describe('portrait 720x1280 output', () => {
       expect([...preview.getImageData(715, 1240, 1, 1).data]).toEqual([0, 0, 255, 255]);
     } finally {
       comp.dispose();
+    }
+  });
+
+  it('scales GPU clarity by the current camera or result crop, not the uncropped picture', async () => {
+    localStorage.setItem(ORIENTATION_KEY, 'portrait');
+    const { createCompositor, NV12_BYTES } = await import('./compositor');
+    const locations = vi.spyOn(WebGL2RenderingContext.prototype, 'getUniformLocation');
+    const uniforms = vi.spyOn(WebGL2RenderingContext.prototype, 'uniform1f');
+    const comp = createCompositor(undefined, { idleWarmup: false });
+    try {
+      const effect = toEffectUniforms({ ...DEFAULT_BEAUTY, enabled: true, clarity: 100 })!;
+      comp.setEffect(effect);
+      const out = new Uint8Array(NV12_BYTES);
+      for (const [kind, width, height, short] of [
+        ['camera', 1920, 1080, 606], ['result', 1280, 720, 404], ['result', 1080, 1920, 1080],
+      ] as const) {
+        uniforms.mockClear();
+        comp.setSource({ kind, picture: portraitFrame(width, height) });
+        expect(comp.readFrame(out).readout).toBe('gpu');
+        const index = locations.mock.calls.findIndex(([, name]) => name === 'u_clarity');
+        const location = locations.mock.results[index]?.value;
+        expect(location).toBeInstanceOf(WebGLUniformLocation);
+        expect(uniforms.mock.calls.find(([at]) => at === location)?.[1]).toBeCloseTo(effect.clarity * short / 1080, 6);
+      }
+    } finally {
+      comp.dispose();
+      locations.mockRestore();
+      uniforms.mockRestore();
     }
   });
 
