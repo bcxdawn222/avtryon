@@ -8,6 +8,8 @@ export type Config = {
   readonly dbPath: string;
   readonly ticketSecret: string;
   readonly allowedOrigins: readonly string[];
+  /** Proxies whose X-Forwarded-For is believed (nginx on the same host: 127.0.0.1). Empty: the socket address is the client. */
+  readonly trustProxy: readonly string[];
   /** Garments a session may try on; relay refuses any other reference image. */
   readonly garments: readonly Garment[];
   readonly xmax: {
@@ -57,6 +59,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dbPath: env.DB_PATH || 'data/avtryon.db',
     ticketSecret,
     allowedOrigins: list(env.ALLOWED_ORIGINS),
+    trustProxy: list(env.TRUST_PROXY),
     garments: parseGarments(env.GARMENTS),
     xmax: {
       apiKey: env.XMAX_API_KEY ?? '',

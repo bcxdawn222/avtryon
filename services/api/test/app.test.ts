@@ -144,6 +144,21 @@ test('out of time: no ticket, and a running session ends at the heartbeat that e
   assert.equal((await ticketFor(app, auth)).res.statusCode, 402);
 });
 
+test('behind a trusted proxy, login limits count each forwarded client; untrusted headers are ignored', async () => {
+  const tries = async (trustProxy: string) => {
+    const app = buildApp({
+      config: loadConfig({ TICKET_SECRET: TEST_TICKET_KEY, XMAX_API_BASE: UPSTREAM, TRUST_PROXY: trustProxy }),
+      db: openDb(':memory:'), fetchImpl: (async () => new Response('{}')) as typeof fetch, now: () => 1_800_000_000_000, logger: warnLog,
+    });
+    const login = (client: string) =>
+      app.inject({ method: 'POST', url: '/api/login', headers: { 'x-forwarded-for': client }, payload: { code: 'wrong-code-1' } });
+    for (let i = 0; i < 10; i += 1) await login('203.0.113.1');
+    return [(await login('203.0.113.1')).statusCode, (await login('203.0.113.2')).statusCode];
+  };
+  assert.deepEqual(await tries('127.0.0.1'), [429, 401], 'another client still gets to try');
+  assert.deepEqual(await tries(''), [429, 429], 'without a trusted proxy the header changes nothing');
+});
+
 test('tickets are rate limited per account', async () => {
   const { app, account } = setup();
   const auth = await signIn(app, account.inviteCode);

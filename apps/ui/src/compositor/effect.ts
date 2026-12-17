@@ -1,11 +1,11 @@
 import type { EffectUniforms } from '../beauty/beauty';
 
-// RGBA beauty and color-filter pass used by the compositor. It runs on the client's WebGL2 context (integrated
-// graphics are enough), reads the already composed frame, and hands the graded frame back to the 2D compositor.
+// RGBA beauty and color-filter stage used inside the compositor's shared WebGL2 context.
+// It reads the uploaded raw frame texture and renders the graded RGBA frame into the active framebuffer.
 
-export interface EffectPass {
-  /** Returns the filtered frame, or null when the WebGL context is gone. */
-  render(input: HTMLCanvasElement, uniforms: EffectUniforms): HTMLCanvasElement | null;
+export interface EffectStage {
+  /** Renders the beauty/filter shader from inputTex (TEXTURE0) into the currently bound framebuffer/viewport. */
+  draw(inputTex: WebGLTexture, width: number, height: number, uniforms: EffectUniforms): void;
   dispose(): void;
 }
 
@@ -93,26 +93,12 @@ void main() {
 
 type Location = WebGLUniformLocation | null;
 
-export function createEffectPass(): EffectPass | null {
-  const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl2', {
-    alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false,
-  });
-  if (!gl) return null;
-  const program = link(gl);
+export function createEffectStage(
+  gl: WebGL2RenderingContext,
+  fragmentSource: string = FRAGMENT,
+): EffectStage | null {
+  const program = link(gl, fragmentSource);
   if (!program) return null;
-  const texture = gl.createTexture();
-  if (!texture) return null;
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-  gl.useProgram(program);
-  gl.bindVertexArray(gl.createVertexArray());
 
   const at = {
     tex: gl.getUniformLocation(program, 'u_tex'),
@@ -131,19 +117,14 @@ export function createEffectPass(): EffectPass | null {
     grain: gl.getUniformLocation(program, 'u_grain'),
   } satisfies Record<string, Location>;
 
+  gl.useProgram(program);
+  gl.uniform1i(at.tex, 0);
+
   return {
-    render(input, u) {
-      if (gl.isContextLost()) return null;
-      if (canvas.width !== input.width || canvas.height !== input.height) {
-        canvas.width = input.width;
-        canvas.height = input.height;
-      }
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, input);
+    draw(inputTex, width, height, u) {
       gl.useProgram(program);
-      gl.uniform1i(at.tex, 0);
-      gl.uniform2f(at.texel, 1.5 / input.width, 1.5 / input.height);
+      gl.bindTexture(gl.TEXTURE_2D, inputTex);
+      gl.uniform2f(at.texel, 1.5 / width, 1.5 / height);
       gl.uniform1f(at.smoothing, u.smoothing);
       gl.uniform1f(at.whiten, u.whiten);
       gl.uniform1f(at.rosy, u.rosy);
@@ -157,30 +138,52 @@ export function createEffectPass(): EffectPass | null {
       gl.uniform1f(at.fade, u.fade);
       gl.uniform1f(at.grain, u.grain);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      return gl.isContextLost() ? null : canvas;
     },
     dispose() {
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      if (!gl.isContextLost()) {
+        if (gl.getParameter(gl.CURRENT_PROGRAM) === program) gl.useProgram(null);
+        gl.deleteProgram(program);
+      }
     },
   };
 }
 
-function link(gl: WebGL2RenderingContext): WebGLProgram | null {
+function link(gl: WebGL2RenderingContext, fragmentSource: string): WebGLProgram | null {
   const program = gl.createProgram();
   if (!program) return null;
-  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
+  const attached: WebGLShader[] = [];
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragmentSource]] as const) {
     const shader = gl.createShader(type);
-    if (!shader) return null;
+    if (!shader) {
+      cleanup(gl, program, attached);
+      return null;
+    }
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       console.warn('beauty shader did not compile, output is unfiltered:', gl.getShaderInfoLog(shader));
+      gl.deleteShader(shader);
+      cleanup(gl, program, attached);
       return null;
     }
     gl.attachShader(program, shader);
+    attached.push(shader);
   }
   gl.linkProgram(program);
+  for (const shader of attached) {
+    gl.detachShader(program, shader);
+    gl.deleteShader(shader);
+  }
   if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
   console.warn('beauty program did not link, output is unfiltered:', gl.getProgramInfoLog(program));
+  gl.deleteProgram(program);
   return null;
+}
+
+function cleanup(gl: WebGL2RenderingContext, program: WebGLProgram, attached: readonly WebGLShader[]): void {
+  for (const shader of attached) {
+    gl.detachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.deleteProgram(program);
 }
