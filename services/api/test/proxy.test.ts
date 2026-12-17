@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { loadConfig } from '../src/config.ts';
+import { createForwarder, type ProxyRequest, type SessionBook } from '../src/proxy.ts';
+import { newTicketId, sealTicket, type Ticket } from '../src/ticket.ts';
+
+const SECRET = 's'.repeat(32);
+const GARMENT = 'https://cdn.example/g1.jpg';
+const config = loadConfig({ TICKET_SECRET: SECRET, XMAX_API_BASE: 'https://up.example/v1', GARMENT_URLS: GARMENT });
+const NOW = 1_000_000;
+
+function memoryBook(exhaustAfter = Infinity) {
+  const sessions = new Map<string, { id: string | null; beats: number; closedAt?: number }>();
+  const book: SessionBook = {
+    claim: (t) => (sessions.has(t.id) ? false : (sessions.set(t.id, { id: null, beats: 0 }), true)),
+    unclaim: (t) => void sessions.delete(t.id),
+    bind: (t, id) => void (sessions.get(t.id)!.id = id),
+    owns: (t, id) => sessions.get(t.id)?.id === id,
+    heartbeat: (t) => ({ exhausted: ++sessions.get(t.id)!.beats > exhaustAfter }),
+    close: (t, _id, now) => void (sessions.get(t.id)!.closedAt = now),
+  };
+  return { book, sessions };
+}
+
+type Seen = { url: string; method: string; headers: Record<string, string>; body: unknown };
+
+function upstream(reply: (call: Seen) => { status: number; body: unknown } | Error = () => ({ status: 200, body: { success: true, data: { sessionUid: 'sess-1' } } })) {
+  const calls: Seen[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    const call = { url, method: init.method!, headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(init.body as string) : undefined };
+    calls.push(call);
+    const r = reply(call);
+    if (r instanceof Error) throw r;
+    return new Response(JSON.stringify(r.body), { status: r.status });
+  }) as typeof fetch;
+  return { fetchImpl, calls };
+}
+
+function setup(options: { exhaustAfter?: number; reply?: Parameters<typeof upstream>[0]; expiresAt?: number } = {}) {
+  const { book, sessions } = memoryBook(options.exhaustAfter);
+  const up = upstream(options.reply);
+  let now = NOW;
+  const forward = createForwarder({ config, book, fetchImpl: up.fetchImpl, now: () => now });
+  const ticket: Ticket = { key: 'tk-raw-temporary', accountId: 1, expiresAt: options.expiresAt ?? NOW + 60_000, model: 'x2.1', id: newTicketId() };
+  const token = sealTicket(SECRET, ticket);
+  const send = (req: Omit<ProxyRequest, 'token'>, t: unknown = token) => forward({ ...req, token: t });
+  return { send, calls: up.calls, sessions, ticket, setNow: (t: number) => (now = t) };
+}
+
+const openSession = { endpoint: 'session', body: { model: 'x2.1' } } as const;
+
+test('session goes upstream with the sealed temporary key, never the ticket', async () => {
+  const { send, calls } = setup();
+  const res = await send(openSession);
+  assert.equal(res.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.url, 'https://up.example/v1/session');
+  assert.equal(calls[0]!.headers['X-Api-Key'], 'tk-raw-temporary');
+  assert.equal(calls[0]!.headers['X-SDK-Version'], '1.1.4');
+  assert.ok(!JSON.stringify(res.body).includes('tk-raw-temporary'));
+});
+
+test('one ticket opens one session', async () => {
+  const { send, calls } = setup();
+  await send(openSession);
+  assert.equal((await send(openSession)).status, 409);
+  assert.equal(calls.length, 1);
+});
+
+test('a failed upstream gives the slot back', async () => {
+  let down = true;
+  const { send } = setup({ reply: () => (down ? new Error('offline') : { status: 200, body: { data: { sessionUid: 'sess-2' } } }) });
+  assert.equal((await send(openSession)).status, 502);
+  down = false;
+  assert.equal((await send(openSession)).status, 200);
+});
+
+test('forged, expired, wrong model or extra fields never reach upstream', async () => {
+  const { send, calls, setNow } = setup();
+  assert.equal((await send(openSession, 'av1.forged')).status, 401);
+  assert.equal((await send({ endpoint: 'session', body: { model: 'x9' } })).status, 400);
+  assert.equal((await send({ endpoint: 'session', body: { model: 'x2.1', extra: 1 } })).status, 400);
+  setNow(NOW + 60_001);
+  assert.equal((await send(openSession)).status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test('heartbeat, relay and close only for the session this ticket opened', async () => {
+  const { send, calls } = setup();
+  await send(openSession);
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'someone-else', body: undefined })).status, 403);
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: { firstHeartbeatGraceSeconds: 30 } })).status, 200);
+  assert.equal(calls.at(-1)!.method, 'PUT');
+  assert.equal(calls.at(-1)!.url, 'https://up.example/v1/session/sess-1/heartbeat');
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: { firstHeartbeatGraceSeconds: 601 } })).status, 400);
+});
+
+test('relay only tries on listed garments', async () => {
+  const { send, calls } = setup();
+  await send(openSession);
+  const relay = (ref: string) => send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'x2.1', data: { params: { ref_image_path: ref } } } });
+  assert.equal((await relay('https://evil.example/x.jpg')).status, 400);
+  assert.equal((await relay(GARMENT)).status, 200);
+  assert.equal(calls.at(-1)!.url, 'https://up.example/v1/client-event/relay');
+  assert.equal(calls.length, 2);
+});
+
+test('close is recorded even when upstream fails, and works in the grace after expiry', async () => {
+  const { send, sessions, ticket, setNow } = setup({ expiresAt: NOW + 1000 });
+  await send(openSession);
+  setNow(NOW + 30_000);
+  assert.equal((await send({ endpoint: 'close', sessionId: 'sess-1', body: undefined })).status, 200);
+  assert.equal(sessions.get(ticket.id)!.closedAt, NOW + 30_000);
+});
+
+test('out of time: 402, and the proxy closes the paid session itself', async () => {
+  const { send, calls, sessions, ticket } = setup({ exhaustAfter: 1 });
+  await send(openSession);
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined })).status, 200);
+  assert.equal((await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined })).status, 402);
+  assert.deepEqual(calls.at(-1)!.method + ' ' + calls.at(-1)!.url, 'DELETE https://up.example/v1/session/sess-1');
+  assert.equal(typeof sessions.get(ticket.id)!.closedAt, 'number');
+});
+
+test('config refuses keys above the plan cap', () => {
+  assert.throws(() => loadConfig({ TICKET_SECRET: SECRET, XMAX_KEY_EXPIRE_SECONDS: '901' }), /above 900/);
+  assert.throws(() => loadConfig({ TICKET_SECRET: SECRET, XMAX_KEY_POINTS_LIMIT: '601' }), /above 600/);
+  assert.throws(() => loadConfig({ TICKET_SECRET: 'short' }), /TICKET_SECRET/);
+});

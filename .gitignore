@@ -26,3 +26,6 @@ __screenshots__/
 
 # Generated test media (scripts/verify/test_video.py)
 apps/ui/test-media/
+
+# API database (accounts, ledger)
+services/api/data/
