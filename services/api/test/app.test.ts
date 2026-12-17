@@ -171,7 +171,7 @@ test('garments only for a signed-in account', async () => {
   const { app, account } = setup();
   assert.equal((await app.inject({ method: 'GET', url: '/api/garments' })).statusCode, 401);
   const res = await app.inject({ method: 'GET', url: '/api/garments', headers: { authorization: await signIn(app, account.inviteCode) } });
-  assert.deepEqual(res.json(), [{ id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg' }]);
+  assert.deepEqual(res.json(), [{ id: 'c1', name: '外套', url: 'https://cdn.example/g1.jpg', kind: 'top' }]);
 });
 
 test('GARMENTS must be name|https-url', () => {

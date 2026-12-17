@@ -111,3 +111,4 @@ gotchas. Read the index before driving the app, then follow the matching file.
 - `powershell -File scripts/verify/window-shot.ps1 -ProcessId <pid> -Out .kh/tmp/evidence/<name>.png`: evidence: screenshot the host window (or any window) by process id, even when covered.
 - `node scripts/verify/camera_drive.mjs [--fake] [evidence dir]`: camera passthrough in the real host: open, close, avtryon Camera output; see features/camera.md.
 - `AVTRYON_INVITE=<invite code> node scripts/verify/tryon_drive.mjs [--fake] [--seconds 30]`: checking a live Xmax try-on end to end (first frame, avtryon Camera output, heartbeats, close, relay); needs services/api running with a key and costs Xmax points, so ask the owner first.
+- `node scripts/verify/admin_e2e.mjs`: checking the admin backend end to end (setup link, TOTP login, accounts, disable, audit, CSRF) on a throwaway database; free, no Xmax.

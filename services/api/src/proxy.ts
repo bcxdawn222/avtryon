@@ -25,10 +25,12 @@ export interface SessionBook {
   claim(ticket: Ticket, now: number): boolean;
   /** Gives the slot back when creating the session failed. */
   unclaim(ticket: Ticket): void;
-  /** The session Xmax opened for this ticket, and the model instance it runs on (what the relay calls modelId). */
-  bind(ticket: Ticket, sessionId: string, modelId: string | null, now: number): void;
+  /** The session Xmax opened for this ticket, and its model instance. Returns false if the slot is no longer claimed. */
+  bind(ticket: Ticket, sessionId: string, modelId: string | null, now: number): boolean;
   /** With a modelId, also that it is the instance this session runs on. */
   owns(ticket: Ticket, sessionId: string, modelId?: string): boolean;
+  /** Whether this ticket's session was revoked by an admin or its account was disabled while live. */
+  revoked?(ticket: Ticket, sessionId: string, modelId?: string): boolean;
   heartbeat(ticket: Ticket, sessionId: string, now: number): { readonly exhausted: boolean };
   close(ticket: Ticket, sessionId: string, now: number): void;
 }
@@ -39,6 +41,10 @@ export type ForwarderDeps = {
   readonly fetchImpl: typeof fetch;
   readonly now: () => number;
   readonly garmentAllowed: (accountId: number, url: string) => boolean;
+  /** Backoff sleep for background cleanup retries; injectable so tests never wait. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Receives one warning when all cleanup retries fail; must never be given keys. */
+  readonly warn?: (message: string) => void;
 };
 
 type Call = {
@@ -52,6 +58,72 @@ type Call = {
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const END_GRACE_MS = 60_000;
 const UPSTREAM_TIMEOUT_MS = 15_000;
+export const CLEANUP_TIMEOUT_MS = 3_000;
+export const CLEANUP_BACKOFF_MS = [1_000, 3_000] as const;
+export const MAX_CLEANUP_TRIES = CLEANUP_BACKOFF_MS.length + 1;
+/** Live Xmax (2026-12-17) answers DELETE /session/<missing> with HTTP 200 and { success: false, code: 46012 }. */
+export const XMAX_SESSION_NOT_FOUND_CODE = 46012;
+const MAX_CLEANUP_ENTRIES = 1000;
+
+export type CleanupTask = { readonly firstAttempt: Promise<void>; readonly done: Promise<void> };
+
+/**
+ * One self-retrying upstream cleanup per Xmax session id. Finished tasks stay, so a cleaned session is never deleted
+ * again. At `max` entries the oldest finished ones go; a task still running is never evicted (it ends within about
+ * 3 x 3 s + 4 s), so a session never gets a second task and never more than MAX_CLEANUP_TRIES attempts.
+ */
+export function createCleanups(deps: { readonly sleep: (ms: number) => Promise<void>; readonly warn?: (message: string) => void; readonly max?: number }) {
+  const max = deps.max ?? MAX_CLEANUP_ENTRIES;
+  const entries = new Map<string, { task?: CleanupTask; settled: boolean }>();
+  function evictSettled(): void {
+    for (const [id, entry] of entries) {
+      if (entries.size < max) return;
+      if (entry.settled) entries.delete(id);
+    }
+  }
+  return {
+    start(sessionId: string, attempt: () => Promise<boolean>): CleanupTask {
+      const existing = entries.get(sessionId)?.task;
+      if (existing) return existing;
+      if (entries.size >= max) evictSettled();
+      const entry: { task?: CleanupTask; settled: boolean } = { settled: false };
+      let resolveFirst!: () => void;
+      const firstAttempt = new Promise<void>((r) => (resolveFirst = r));
+      const done = (async () => {
+        try {
+          const firstOk = await attempt();
+          resolveFirst();
+          if (firstOk) return;
+          for (const delayMs of CLEANUP_BACKOFF_MS) {
+            await deps.sleep(delayMs);
+            if (await attempt()) return;
+          }
+          deps.warn?.(`failed to clean up upstream session ${sessionId} after ${MAX_CLEANUP_TRIES} attempts`);
+        } catch {
+          // Never allow background cleanup to surface an unhandled rejection.
+        } finally {
+          resolveFirst();
+          entry.settled = true;
+        }
+      })();
+      entry.task = { firstAttempt, done };
+      entries.set(sessionId, entry);
+      return entry.task;
+    },
+    async idle(): Promise<void> {
+      await Promise.all([...entries.values()].map((e) => e.task?.done));
+    },
+    get size(): number {
+      return entries.size;
+    },
+  };
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    t.unref();
+  });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasOnly = (v: unknown, keys: readonly string[]) => isObject(v) && Object.keys(v).every((k) => keys.includes(k));
@@ -59,7 +131,7 @@ const fail = (status: number, code: string, message: string): ProxyResponse => (
 
 const BAD_REQUEST = fail(400, 'BAD_REQUEST', '参数不正确');
 
-function plan(req: ProxyRequest, ticket: Ticket, config: Config, garmentAllowed: (accountId: number, url: string) => boolean): Call | ProxyResponse {
+function plan(req: ProxyRequest, ticket: Ticket, garmentAllowed: (accountId: number, url: string) => boolean): Call | ProxyResponse {
   const body = req.body;
   switch (req.endpoint) {
     case 'session':
@@ -80,7 +152,7 @@ function plan(req: ProxyRequest, ticket: Ticket, config: Config, garmentAllowed:
         const ref = params.ref_image_path;
         const allowed = ticket.scope === 'character'
           ? typeof ref === 'string' && sha256Hex(ref) === ticket.refHash
-          : typeof ref === 'string' && (config.garments.some((g) => g.url === ref) || garmentAllowed(ticket.accountId, ref));
+          : typeof ref === 'string' && garmentAllowed(ticket.accountId, ref);
         if (!allowed) {
           return fail(400, 'INVALID_REF', ticket.scope === 'character' ? '只能用这次选的人物图' : '这件衣服不能试穿');
         }
@@ -113,28 +185,68 @@ function modelIdOf(body: unknown): string | null {
   return typeof data.modelUid === 'string' && SESSION_ID.test(data.modelUid) ? data.modelUid : null;
 }
 
-export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }: ForwarderDeps) {
-  async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>): Promise<Response> {
+export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, sleep = defaultSleep, warn }: ForwarderDeps) {
+  // One self-retrying cleanup task per xmax session id; the temporary key lives only in the task closure.
+  const cleanups = createCleanups({ sleep, warn });
+
+  async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<Response> {
     return fetchImpl(`${config.xmax.apiBase}${call.path}`, {
       method: call.method,
       redirect: 'error',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Api-Key': ticket.key,
         'X-Platform': 'web', 'X-SDK-Version': config.xmax.sdkVersion },
       body: call.body === undefined ? undefined : JSON.stringify(call.body),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  return async function forward(req: ProxyRequest): Promise<ProxyResponse> {
+  async function tryDelete(key: string, sessionId: string): Promise<boolean> {
+    try {
+      const res = await fetchImpl(`${config.xmax.apiBase}/session/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        redirect: 'error',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Api-Key': key,
+          'X-Platform': 'web', 'X-SDK-Version': config.xmax.sdkVersion },
+        signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
+      });
+      // Decide on the status first: a 404 is cleaned even when its body breaks off, and the body is not needed.
+      if (res.status === 404 || res.status < 200 || res.status >= 300) {
+        await res.body?.cancel().catch(() => undefined);
+        return res.status === 404;
+      }
+      const text = await res.text();
+      if (!text.trim()) return true;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return false;
+      }
+      if (isObject(parsed) && parsed.success === false) return parsed.code === XMAX_SESSION_NOT_FOUND_CODE;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function startCleanup(key: string, sessionId: string): CleanupTask {
+    return cleanups.start(sessionId, () => tryDelete(key, sessionId));
+  }
+
+  async function forward(req: ProxyRequest): Promise<ProxyResponse> {
     if (!config.xmax.apiBase) return fail(503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     const grace = req.endpoint === 'heartbeat' || req.endpoint === 'close' ? END_GRACE_MS : 0;
     const opened = openTicket(config.ticketSecret, req.token, now(), grace);
     if (!opened.ok) return fail(401, 'INVALID_TICKET', '试穿凭证无效或已过期');
     const ticket = opened.ticket;
-    const call = plan(req, ticket, config, garmentAllowed);
+    const call = plan(req, ticket, garmentAllowed);
     if ('status' in call) return call;
     if (req.endpoint === 'session') {
       if (!book.claim(ticket, now())) return fail(409, 'SESSION_BOUND', '这张凭证已经建过会话');
+    } else if ((req.endpoint === 'heartbeat' || req.endpoint === 'relay') && book.revoked?.(ticket, call.sessionId, call.modelId)) {
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
+      book.close(ticket, call.sessionId, now());
+      return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
     } else if (!book.owns(ticket, call.sessionId, call.modelId)) {
       return fail(403, 'NOT_YOUR_SESSION', '没有权限');
     }
@@ -155,16 +267,26 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed }
 
     if (req.endpoint === 'session') {
       const id = ok ? sessionIdOf(parsed) : null;
-      if (id) book.bind(ticket, id, modelIdOf(parsed), now());
-      else book.unclaim(ticket);
+      if (id) {
+        if (!book.bind(ticket, id, modelIdOf(parsed), now())) {
+          await startCleanup(ticket.key, id).firstAttempt;
+          return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
+        }
+      } else {
+        book.unclaim(ticket);
+      }
     } else if (req.endpoint === 'close') {
       book.close(ticket, call.sessionId, now());
     } else if (req.endpoint === 'heartbeat' && ok && book.heartbeat(ticket, call.sessionId, now()).exhausted) {
       // Out of time: end the paid session here instead of trusting the client to close it.
-      await upstream(ticket, { method: 'DELETE', path: `/session/${encodeURIComponent(call.sessionId)}`, body: undefined }).catch(() => undefined);
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
       book.close(ticket, call.sessionId, now());
       return fail(402, 'TIME_EXHAUSTED', '时长用完了');
     }
     return { status, body: parsed ?? { success: ok, code: status } };
-  };
+  }
+
+  return Object.assign(forward, {
+    idle: () => cleanups.idle(),
+  });
 }
