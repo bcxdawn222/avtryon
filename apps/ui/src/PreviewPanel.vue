@@ -3,7 +3,6 @@ import { computed, onMounted, ref } from 'vue';
 import BeautyPanel from './BeautyPanel.vue';
 import { camera, type CameraInfo } from './camera/camera';
 import { FRAME } from './compositor/layout';
-import { inHost } from './host';
 import { compositor, drawn, readout, sharedWithHost } from './output';
 import StatsBar from './tryon/StatsBar.vue';
 import TryonPanel from './tryon/TryonPanel.vue';
@@ -78,10 +77,6 @@ onMounted(async () => {
     <TryonPanel />
     <BeautyPanel />
     <StatsBar />
-    <p v-if="!inHost()" class="web-note" role="note">
-      网页版没有 avtryon Camera。直播时可以在 OBS 里用「窗口采集」抓这个页面；要在腾讯会议、微信、抖音直播伴侣里直接选摄像头，请用
-      <a href="https://github.com/bcxdawn222/avtryon/releases/latest" target="_blank" rel="noopener noreferrer">桌面版</a>。
-    </p>
     <p class="meta">
       对方看到的画面 · {{ FRAME.width }}×{{ FRAME.height }} · 30fps · 画面：{{ drawn ? DRAWN[drawn] : '…' }} ·
       {{ sharedWithHost ? `已送往虚拟摄像头，读出：${readout ?? '…'}` : '只在本页预览（没有宿主）' }}
@@ -90,8 +85,6 @@ onMounted(async () => {
 </template>
 
 <style>
-.web-note { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; }
-.web-note a { color: var(--text-primary); }
 .preview { min-width: 0; }
 .controls { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .controls select, .controls button { padding: 6px 12px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font: inherit; }
