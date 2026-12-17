@@ -59,6 +59,7 @@ function tick(): void {
   } catch (error) {
     // No frame goes out; the camera shows the paused card after a second without frames.
     console.error('frame not sent:', error);
+    postToHost({ t: 'frameError' });
   }
   next += FRAME_MS;
   setTimeout(tick, Math.max(0, next - performance.now()));
@@ -73,5 +74,5 @@ function emit(): void {
   const info = compositor.readFrame(slotOf(shared, slot));
   readout.value = info.readout;
   sent += 1;
-  postToHost({ t: 'frame', seq: info.seq >>> 0, slot });
+  postToHost({ t: 'frame', seq: info.seq >>> 0, slot, at: performance.timeOrigin + performance.now() });
 }

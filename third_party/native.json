@@ -1,0 +1,46 @@
+{
+  "components": [
+    {
+      "name": "Microsoft Edge WebView2 SDK",
+      "version": "1.0.4402.50",
+      "license": "BSD-3-Clause",
+      "layer": "host",
+      "source": { "kind": "nuget", "id": "Microsoft.Web.WebView2", "version": "1.0.4402.50" },
+      "files": ["third_party/licenses/WebView2-SDK-LICENSE.txt", "third_party/licenses/WebView2-SDK-NOTICE.txt"]
+    },
+    {
+      "name": "VCamSample",
+      "version": "2026 snapshot, modified",
+      "license": "MIT",
+      "layer": "vcam",
+      "source": { "kind": "vendored", "path": "native/vcam/src/vcamsample" },
+      "files": ["third_party/licenses/VCamSample-LICENSE.txt"]
+    },
+    {
+      "name": "Windows Implementation Libraries (WIL)",
+      "version": "1.0.260126.7",
+      "license": "MIT",
+      "layer": "vcam",
+      "source": { "kind": "cmake-fetch", "name": "wil", "version": "1.0.260126.7" },
+      "files": ["third_party/licenses/wil-LICENSE.txt"]
+    },
+    {
+      "name": "C++/WinRT",
+      "version": "2.0.250303.5",
+      "license": "MIT",
+      "layer": "vcam",
+      "source": { "kind": "sdk-header", "marker": "cppwinrt" },
+      "files": ["third_party/licenses/cppwinrt-LICENSE.txt"]
+    }
+  ],
+  "runtimes": [
+    {
+      "name": "Microsoft Edge WebView2 Runtime",
+      "terms": "微软专有组件，随 Windows 11 安装，不在 avtryon 安装包里。最终用户许可以微软条款为准。"
+    },
+    {
+      "name": ".NET 10 Desktop Runtime",
+      "terms": "MIT 许可，微软发布。avtryon 依赖系统里已安装的 .NET 运行时，不随安装包分发。"
+    }
+  ]
+}

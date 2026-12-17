@@ -19,6 +19,7 @@ Read first: `avtryon-code`
 | `ai_label_switch.py` | check-lint | No switch for the AI label | Local: while writing, Local: before push, Remote: CI |
 | `compositor_boundary.py` | check-lint | Only the compositor converts frames to NV12 | Local: while writing, Local: before push, Remote: CI |
 | `frame_ring_layout.py` | check-lint | Frame ring layout is the same in C++ and C# | Local: while writing, Local: before push, Remote: CI |
+| `third_party_manifest.py` | check-lint | Native third-party manifest matches what ships | Local: while writing, Local: before push, Remote: CI |
 
 ## Repo & process (Repo)
 
@@ -31,6 +32,7 @@ Read first: `kh-start`, `avtryon-build`
 | `debug_output.py` | check-lint | Debug output | Local: while writing, Local: before push, Remote: CI |
 | `env_files.py` | check-lint | No real .env files in git | Local: while writing, Local: before push, Remote: CI |
 | `file_size.py` | check-lint | File length limit | Local: while writing, Local: before push, Remote: CI |
+| `ignored_sources.py` | check-lint | Source files are tracked by git | Local: while writing, Local: before push, Remote: CI |
 | `kit_sync.py` | check-lint | Rules and checks in sync | Local: while writing, Local: before push, Remote: CI |
 | `mechanical_tool.py` | check-lint | Mechanical changes name their tool | Local: while writing, Local: before push, Remote: CI |
 | `script_owner.py` | check-lint | Scripts belong to a skill | Local: while writing, Local: before push, Remote: CI |

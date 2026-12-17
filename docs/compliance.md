@@ -1,6 +1,6 @@
 # 合规要点清单（音视频换装）
 
-> 第 1–5 节来自项目负责人 2026-12-14 的整理；第 6 节由 shanshang-lead 补充。全部内容需法务确认后再定稿。
+> 第 1–4 节来自项目负责人 2026-12-14 的整理；第 5 节原文已找不到，按 avtryon 的实际实现重写；第 6 节由 shanshang-lead 补充。全部内容需法务确认后再定稿。
 
 ## 1. MIT / Apache-2.0 / BSD / zlib 类组件
 
@@ -25,7 +25,14 @@
 
 ## 5. 虚拟摄像头滤镜（第 20 项）
 
-- [待补充] 原清单这一项的内容在截图里，还没转成文字。
+> 原清单这一项的原文已找不到（2026-12-16 确认）。以下按 avtryon 的实际实现重写，待法务确认。
+
+- 实现方式：avtryon 的虚拟摄像头是自己的 Media Foundation 媒体源，用 Windows 11 的 `MFCreateVirtualCamera` 注册成系统摄像头，设备名为「avtryon Camera」。没有使用 DirectShow 滤镜，也没有附带 OBS Virtual Camera、Softcam 等第三方虚拟摄像头驱动。
+- 代码来源：媒体源基于 VCamSample（MIT，Simon Mourier）修改。许可证全文在 `third_party/licenses/VCamSample-LICENSE.txt`，已列入「关于 / 开源许可」页；改动记录在 `native/vcam/src/vcamsample/README.md`。
+- 不引入 GPL 代码：以后如果换用或参考别的虚拟摄像头实现（比如 OBS 的 virtualcam 模块，GPL-2.0），不能把它的代码拷进摄像头 DLL。新组件要先登记进 `third_party/native.json`，lint 规则 `third_party_manifest` 会核对。
+- 设备名不能冒充真实硬件或其他品牌，不用「Integrated Camera」「OBS Virtual Camera」这类名字。
+- 画面内容：摄像头只输出宿主写进帧环的画面、暂停卡或黑帧，自己不生成、不修改画面。要让第三方软件里的观众看到 AI 合成标识，标识必须烧录在帧里（见第 6 节）。
+- 卸载：先移除虚拟摄像头，再注销 COM 组件，注册表里不能留下 CLSID（PR7 验收项）。
 
 ## 6. 深度合成与人脸信息（补充，待法务确认）
 

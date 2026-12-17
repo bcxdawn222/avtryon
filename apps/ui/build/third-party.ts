@@ -1,0 +1,58 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Plugin } from 'vite';
+import type { Runtime, ThirdPartyComponent, ThirdPartyList } from '../src/third-party';
+
+// Writes dist/third-party.json for the open-source license page, so the page names exactly what ships:
+// - npm packages that end up in the UI bundle, with their license text. Build-only tools never appear, and a bundled
+//   package without a license file fails the build.
+// - host and camera components from third_party/native.json (lint third_party_manifest keeps it equal to the csproj,
+//   CMake and vendored sources), with the license files it names.
+
+type NativeManifest = {
+  components: { name: string; version: string; license: string; layer: 'host' | 'vcam'; files: string[] }[];
+  runtimes: Runtime[];
+};
+
+// The last node_modules segment is the package, also inside pnpm's .pnpm/<name>@<version>/node_modules/ layout.
+const PACKAGE = /^(.*[/]node_modules[/]((?:@[^/]+[/])?[^/]+))[/]/;
+const LICENSE_FILE = /^(licen[cs]e|copying)(\.|-|$)/i;
+
+export function thirdParty(repoRoot: string): Plugin {
+  return {
+    name: 'avtryon-third-party',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      // Only modules with code in an output chunk ship; the module graph also holds tree-shaken ones. Ids of
+      // generated wrappers carry a \0 prefix and a ?query (commonjs proxies) around the real file path.
+      const dirs = new Map<string, string>();
+      for (const file of Object.values(bundle)) {
+        if (file.type !== 'chunk') continue;
+        for (const [id, mod] of Object.entries(file.modules)) {
+          if (mod.renderedLength === 0) continue;
+          const match = id.replace(/^\0/, '').split('?')[0]!.split('\\').join('/').match(PACKAGE);
+          if (match) dirs.set(match[2]!, match[1]!);
+        }
+      }
+      const npm: ThirdPartyComponent[] = [...dirs]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, dir]) => {
+          const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { version: string; license?: string };
+          const license = pkg.license || 'UNKNOWN';
+          const file = readdirSync(dir).find((f) => LICENSE_FILE.test(f));
+          if (file) return { name, version: pkg.version, license, layer: 'ui' as const, text: readFileSync(join(dir, file), 'utf8') };
+          this.error(`${name} is in the UI bundle but has no license file in ${dir}`);
+        });
+      const manifest = JSON.parse(readFileSync(join(repoRoot, 'third_party', 'native.json'), 'utf8')) as NativeManifest;
+      const native: ThirdPartyComponent[] = manifest.components.map((c) => ({
+        name: c.name,
+        version: c.version,
+        license: c.license,
+        layer: c.layer,
+        text: c.files.map((f) => readFileSync(join(repoRoot, f), 'utf8').replace(/^\uFEFF/, '')).join('\n\n'),
+      }));
+      const list: ThirdPartyList = { components: [...npm, ...native], runtimes: manifest.runtimes };
+      this.emitFile({ type: 'asset', fileName: 'third-party.json', source: JSON.stringify(list, null, 2) });
+    },
+  };
+}
