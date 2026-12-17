@@ -37,6 +37,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             apps/ui/pnpm-lock.yaml
+            apps/admin/pnpm-lock.yaml
             services/api/pnpm-lock.yaml
 
       - name: Run lint gate
@@ -71,6 +72,18 @@ jobs:
       - name: API test
         run: pnpm -C services/api test
 
+      - name: Admin install
+        run: pnpm -C apps/admin install --frozen-lockfile
+
+      - name: Admin typecheck
+        run: pnpm -C apps/admin typecheck
+
+      - name: Admin test
+        run: pnpm -C apps/admin test
+
+      - name: Admin build
+        run: pnpm -C apps/admin build
+
   windows:
     runs-on: windows-latest
     steps:
@@ -89,6 +102,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             apps/ui/pnpm-lock.yaml
+            apps/admin/pnpm-lock.yaml
             services/api/pnpm-lock.yaml
 
       - name: Setup .NET

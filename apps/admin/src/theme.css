@@ -1,0 +1,143 @@
+/* avtryon admin theme, matching the Orca desktop app's neutral grey look: flat rows, low-key controls,
+   colour only for status. Copied variables from apps/ui/src/theme.css (no cross-app import). */
+
+:root {
+  /* Surfaces */
+  --bg-app: #1e1e1e;
+  --bg-panel: #181818;
+  --bg-surface: #252525;
+  --bg-surface-hover: #2b2b2b;
+  --bg-surface-active: #333333;
+  --bg-elevated: #232323;
+  --bg-backdrop: rgba(0, 0, 0, 0.62);
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  /* Text */
+  --text-primary: #e6e6e6;
+  --text-secondary: #a6a6a6;
+  --text-muted: #8c8c8c;
+
+  /* Accent & primary action */
+  --accent: #e6e6e6;
+  --accent-soft: rgba(255, 255, 255, 0.07);
+  --accent-border: rgba(255, 255, 255, 0.30);
+  --primary-bg: #ececec;
+  --primary-hover: #ffffff;
+  --primary-active: #d6d6d6;
+  --primary-text: #141414;
+  --primary-shadow: none;
+
+  /* Status & danger */
+  --success: #4ade80;
+  --success-soft: rgba(74, 222, 128, 0.12);
+  --danger: #f28b82;
+  --danger-soft: rgba(242, 139, 130, 0.10);
+  --danger-border: rgba(242, 139, 130, 0.35);
+  --danger-bg: rgba(242, 139, 130, 0.16);
+  --danger-hover: rgba(242, 139, 130, 0.24);
+  --danger-active: rgba(242, 139, 130, 0.30);
+  --danger-text: #f8b4ae;
+  --danger-shadow: none;
+
+  /* Warning */
+  --warning: #f5a524;
+  --warning-bg: rgba(245, 165, 36, 0.08);
+  --warning-border: rgba(245, 165, 36, 0.32);
+
+  /* Focus */
+  --focus-ring: #cfcfcf;
+
+  /* Radii */
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Typography & elevation */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --shadow-panel: none;
+  --shadow-dialog: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --transition-fast: 100ms ease;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+input[type='checkbox'] {
+  accent-color: var(--primary-bg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ui-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-pill);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
