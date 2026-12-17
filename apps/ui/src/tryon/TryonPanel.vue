@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { camera } from '../camera/camera';
 import { api } from './api';
-import { chosen, refresh } from './library';
+import { checkStartBalance } from './guard';
+import { chosen, me, refresh } from './library';
+import SessionGuard from './SessionGuard.vue';
 import { showOriginalOnDrop, tryon } from './tryon';
 
 // Start and stop under the preview; what to become is chosen in the left column (LibraryPanel).
@@ -10,6 +12,8 @@ import { showOriginalOnDrop, tryon } from './tryon';
 const status = tryon.status;
 const cameraOn = computed(() => camera.status.value.kind === 'on');
 const running = computed(() => status.value.kind === 'starting' || status.value.kind === 'on');
+const checking = ref(false);
+const startBlocked = ref<string | null>(null);
 
 const line = computed(() => {
   const s = status.value;
@@ -23,10 +27,32 @@ const line = computed(() => {
   return `已选：${chosen.value.name}。没在生成，对方看到的是摄像头原画。`;
 });
 
+watch([api.signedIn, running], ([signedIn, isRunning]) => {
+  if (!signedIn || isRunning) startBlocked.value = null;
+});
+
 async function start(): Promise<void> {
   const look = chosen.value;
-  if (!look) return;
-  await tryon.start(look);
+  if (!look || checking.value) return;
+  startBlocked.value = null;
+  checking.value = true;
+  let balanceMs: number | null = me.value?.balanceMs ?? null;
+  try {
+    const fresh = await api.me();
+    me.value = fresh;
+    balanceMs = fresh.balanceMs;
+  } catch {
+    // Fall back to the cached balance if /me is temporarily unreachable.
+  } finally {
+    checking.value = false;
+  }
+  if (!cameraOn.value || !api.signedIn.value || !chosen.value) return;
+  const check = checkStartBalance(balanceMs);
+  if (!check.allowed) {
+    startBlocked.value = check.message;
+    return;
+  }
+  await tryon.start(chosen.value);
   void refresh();
 }
 
@@ -39,7 +65,7 @@ function stop(): void {
 <template>
   <section class="tryon">
     <div class="row">
-      <button v-if="!running" class="primary" type="button" :disabled="!cameraOn || !chosen || !api.signedIn.value" @click="start">
+      <button v-if="!running" class="primary" type="button" :disabled="!cameraOn || !chosen || !api.signedIn.value || checking" @click="start">
         <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M8 5.5v13l11-6.5-11-6.5Z" />
         </svg>
@@ -65,6 +91,7 @@ function stop(): void {
       />
       <span>{{ line }}</span>
     </p>
+    <SessionGuard :start-blocked="startBlocked" />
   </section>
 </template>
 
