@@ -69,6 +69,7 @@ export function buildApp({ config, db, fetchImpl, now, logger = false }: AppDeps
   // Only the listed pages may call. The bundled page is https://app.avtryon, the API may be on loopback, so Chromium
   // asks for private network access in the preflight.
   app.addHook('onRequest', async (req, reply) => {
+    if (req.url.startsWith('/api/admin/')) return;
     const origin = req.headers.origin;
     if (typeof origin === 'string' && config.allowedOrigins.includes(origin)) {
       reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');

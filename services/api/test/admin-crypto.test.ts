@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { base32Encode, hashPassword, randomToken, tokenHash, totpCode, verifyPassword, verifyTotp } from '../src/admin/crypto.ts';
+import { base32Encode, hashPassword, matchingTotpStep, randomToken, tokenHash, totpCode, verifyPassword } from '../src/admin/crypto.ts';
 
 test('scrypt password hashes use the required parameters and verify safely', async () => {
   const stored = await hashPassword('correct horse battery staple');
@@ -38,11 +38,13 @@ test('RFC 6238 appendix B SHA1 vectors', () => {
 
 test('TOTP accepts adjacent steps once and rejects replay or stale steps', () => {
   const secret = base32Encode(Buffer.from('12345678901234567890', 'ascii'));
-  const used = new Map<string, number>();
+  let used: number | null = null;
   const current = 1_800_000_000_000;
   const previousCode = totpCode(secret, current - 30_000);
-  assert.equal(verifyTotp(secret, previousCode, current, used), true);
-  assert.equal(verifyTotp(secret, previousCode, current, used), false, 'same step cannot be replayed');
-  assert.equal(verifyTotp(secret, totpCode(secret, current - 60_000), current, used), false, 'two steps old is stale');
-  assert.equal(verifyTotp(secret, totpCode(secret, current), current, used), true);
+  const previousStep = matchingTotpStep(secret, previousCode, current, used);
+  assert.notEqual(previousStep, null);
+  used = previousStep;
+  assert.equal(matchingTotpStep(secret, previousCode, current, used), null, 'same step cannot be replayed');
+  assert.equal(matchingTotpStep(secret, totpCode(secret, current - 60_000), current, used), null, 'two steps old is stale');
+  assert.notEqual(matchingTotpStep(secret, totpCode(secret, current), current, used), null);
 });

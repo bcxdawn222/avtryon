@@ -21,14 +21,18 @@ mkdirSync(dirname(dbPath), { recursive: true });
 const db = openDb(dbPath);
 
 if (command === 'admin-setup') {
+  const name = target;
+  if (name !== name.trim() || name.length < 1 || name.length > 30 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('admin name must be 1-30 characters, trimmed, and contain no control characters');
   const adminOrigin = (process.env.ADMIN_ORIGIN ?? '').replace(/\/+$/, '');
   if (!adminOrigin) throw new Error('ADMIN_ORIGIN is required for admin-setup');
-  if (db.prepare('SELECT 1 FROM admin_user WHERE name = ?').get(target)) throw new Error(`admin "${target}" already exists`);
+  if (db.prepare('SELECT 1 FROM admin_user WHERE name = ?').get(name)) throw new Error(`admin "${name}" already exists`);
   const token = randomToken();
   const secret = generateTotpSecret();
   const expiresAt = Date.now() + 30 * 60 * 1000;
+  const at = Date.now();
+  db.prepare('UPDATE admin_setup SET used_at = ? WHERE name = ? AND used_at IS NULL').run(at, name);
   db.prepare('INSERT INTO admin_setup (token_hash, name, totp_secret, expires_at) VALUES (?, ?, ?, ?)')
-    .run(tokenHash(token), target, secret, expiresAt);
+    .run(tokenHash(token), name, secret, expiresAt);
   process.stdout.write(`setup link (shown once): ${adminOrigin}/avtryon/admin/#/setup/${token}\n`);
 } else {
   const ms = Math.round(hours * 3_600_000);

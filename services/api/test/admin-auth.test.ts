@@ -11,6 +11,7 @@ const config = loadConfig({
   TICKET_SECRET: 's'.repeat(32),
   ADMIN_ORIGIN,
   ALLOWED_ORIGINS: 'https://app.avtryon.example',
+  TRUST_PROXY: '127.0.0.1',
 });
 const warnings: string[] = [];
 const warnLog = { level: 'warn', stream: { write: (line: string) => void warnings.push(line) } };
@@ -43,7 +44,7 @@ async function seedSetup(state: TestState, name = 'owner', lifetimeMs = 30 * 60_
 async function completeSetup(state: TestState, name = 'owner', password = 'correct horse battery staple') {
   const { token, secret } = await seedSetup(state, name);
   const res = await state.app.inject({
-    method: 'POST', url: '/api/admin/setup', payload: { token, password, totpCode: totpCode(secret, state.now()) },
+    method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token, password, totpCode: totpCode(secret, state.now()) },
   });
   assert.equal(res.statusCode, 200, res.body);
   return { cookie: cookieFrom(res), secret, password };
@@ -51,7 +52,7 @@ async function completeSetup(state: TestState, name = 'owner', password = 'corre
 
 async function login(state: TestState, name: string, password: string, secret: string, codeAt = state.now()) {
   return state.app.inject({
-    method: 'POST', url: '/api/admin/login', payload: { name, password, totpCode: totpCode(secret, codeAt) },
+    method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { name, password, totpCode: totpCode(secret, codeAt) },
   });
 }
 
@@ -70,7 +71,7 @@ test('setup link is one-time, expires, and setup response has security headers w
   assert.equal(info.headers['referrer-policy'], 'no-referrer');
   assert.equal(info.headers['access-control-allow-origin'], undefined);
   const done = await state.app.inject({
-    method: 'POST', url: '/api/admin/setup', payload: { token: first.token, password: 'correct horse battery staple', totpCode: totpCode(first.secret, state.now()) },
+    method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: first.token, password: 'correct horse battery staple', totpCode: totpCode(first.secret, state.now()) },
   });
   assert.equal(done.statusCode, 200, done.body);
   assert.equal((await state.app.inject({ method: 'GET', url: `/api/admin/setup/${first.token}` })).statusCode, 410);
@@ -83,20 +84,18 @@ test('setup link is one-time, expires, and setup response has security headers w
 test('setup rejects weak password, wrong TOTP, stale TOTP, and replay', async () => {
   const state = setup();
   const weak = await seedSetup(state, 'weak');
-  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', payload: { token: weak.token, password: 'short', totpCode: totpCode(weak.secret, state.now()) } })).statusCode, 400);
+  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: weak.token, password: 'short', totpCode: totpCode(weak.secret, state.now()) } })).statusCode, 400);
 
   const wrong = await seedSetup(state, 'wrong');
-  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', payload: { token: wrong.token, password: 'long enough password', totpCode: '000000' } })).statusCode, 400);
+  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: wrong.token, password: 'long enough password', totpCode: '000000' } })).statusCode, 400);
 
   const stale = await seedSetup(state, 'stale');
-  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', payload: { token: stale.token, password: 'long enough password', totpCode: totpCode(stale.secret, state.now() - 60_000) } })).statusCode, 400);
+  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: stale.token, password: 'long enough password', totpCode: totpCode(stale.secret, state.now() - 60_000) } })).statusCode, 400);
 
   const replay = await seedSetup(state, 'replay');
   const replayCode = totpCode(replay.secret, state.now());
-  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', payload: { token: replay.token, password: 'long enough password', totpCode: replayCode } })).statusCode, 200);
-  state.db.prepare('INSERT INTO admin_setup (token_hash, name, totp_secret, expires_at) VALUES (?, ?, ?, ?)')
-    .run(tokenHash('second-replay-token'), 'replay2', replay.secret, state.now() + 30 * 60_000);
-  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', payload: { token: 'second-replay-token', password: 'long enough password', totpCode: replayCode } })).statusCode, 400);
+  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: replay.token, password: 'long enough password', totpCode: replayCode } })).statusCode, 200);
+  assert.equal((await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: replay.token, password: 'long enough password', totpCode: replayCode } })).statusCode, 410);
 });
 
 test('all bad login credentials share one 401 response and unknown names still run scrypt', async () => {
@@ -124,7 +123,7 @@ test('all bad login credentials share one 401 response and unknown names still r
   const cases = [
     missing,
     await login(state, 'owner', 'wrong password', secret),
-    await state.app.inject({ method: 'POST', url: '/api/admin/login', payload: { name: 'owner', password, totpCode: '000000' } }),
+    await state.app.inject({ method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { name: 'owner', password, totpCode: '000000' } }),
   ];
   for (const res of cases) {
     assert.equal(res.statusCode, 401);
@@ -185,8 +184,11 @@ test('password change keeps current session but invalidates other sessions', asy
     payload: { oldPassword: password, newPassword: 'brand new password value', totpCode: totpCode(secret, state.now()) },
   });
   assert.equal(changed.statusCode, 200, changed.body);
+  const rotatedCookie = cookieFrom(changed);
+  assert.notEqual(rotatedCookie, firstCookie);
   assert.equal((await state.app.inject({ method: 'GET', url: '/api/admin/me', headers: { cookie: secondCookie } })).statusCode, 401);
-  assert.equal((await state.app.inject({ method: 'GET', url: '/api/admin/me', headers: { cookie: firstCookie } })).statusCode, 200);
+  assert.equal((await state.app.inject({ method: 'GET', url: '/api/admin/me', headers: { cookie: firstCookie } })).statusCode, 401);
+  assert.equal((await state.app.inject({ method: 'GET', url: '/api/admin/me', headers: { cookie: rotatedCookie } })).statusCode, 200);
 });
 
 test('audit rows never contain passwords, setup tokens, session tokens, or TOTP codes', async () => {
@@ -194,12 +196,12 @@ test('audit rows never contain passwords, setup tokens, session tokens, or TOTP 
   const setupData = await seedSetup(state, 'audit-owner');
   const setupCode = totpCode(setupData.secret, state.now());
   const password = 'correct horse battery staple';
-  const setupRes = await state.app.inject({ method: 'POST', url: '/api/admin/setup', payload: { token: setupData.token, password, totpCode: setupCode } });
+  const setupRes = await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: setupData.token, password, totpCode: setupCode } });
   assert.equal(setupRes.statusCode, 200, setupRes.body);
   const cookie = cookieFrom(setupRes);
   state.tick(30_000);
   const badCode = '000000';
-  await state.app.inject({ method: 'POST', url: '/api/admin/login', payload: { name: 'audit-owner', password: 'wrong password', totpCode: badCode } });
+  await state.app.inject({ method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { name: 'audit-owner', password: 'wrong password', totpCode: badCode } });
   const rows = JSON.stringify(auditRows(state.db));
   for (const secret of [setupData.token, password, setupData.secret, setupCode, badCode, cookie.split('=')[1]!]) assert.equal(rows.includes(secret), false, secret);
 });
@@ -212,4 +214,124 @@ test('seeded password hash can authenticate', async () => {
     .run('seeded', passwordHash, secret, state.now());
   const res = await login(state, 'seeded', 'seeded password value', secret);
   assert.equal(res.statusCode, 200, res.body);
+});
+
+
+
+test('login and setup require the configured Origin and JSON before counting failures', async () => {
+  const state = setup();
+  const before = (state.db.prepare('SELECT COUNT(*) AS count FROM admin_login_fail').get() as { count: number }).count;
+  const noOrigin = await state.app.inject({ method: 'POST', url: '/api/admin/login', payload: { name: 'owner', password: 'wrong', totpCode: '000000' } });
+  assert.equal(noOrigin.statusCode, 403);
+  assert.equal((state.db.prepare('SELECT COUNT(*) AS count FROM admin_login_fail').get() as { count: number }).count, before);
+  const text = await state.app.inject({ method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'text/plain' }, payload: '{}' });
+  assert.equal(text.statusCode, 415);
+  const setupText = await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'text/plain' }, payload: '{}' });
+  assert.equal(setupText.statusCode, 415);
+});
+
+test('account-wide login lock applies across IPs and unknown names count', async () => {
+  const state = setup();
+  const { secret, password } = await completeSetup(state, 'locked-owner');
+  state.tick(30_000);
+  for (let i = 0; i < 10; i += 1) {
+    const res = await state.app.inject({
+      method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${i + 1}` },
+      payload: { name: 'locked-owner', password: 'wrong password', totpCode: totpCode(secret, state.now()) },
+    });
+    assert.equal(res.statusCode, 401);
+  }
+  const locked = await state.app.inject({
+    method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.99' },
+    payload: { name: 'locked-owner', password, totpCode: totpCode(secret, state.now()) },
+  });
+  assert.equal(locked.statusCode, 429);
+
+  const unknown = await state.app.inject({
+    method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' },
+    payload: { name: 'never-created', password, totpCode: '000000' },
+  });
+  assert.equal(unknown.statusCode, 401);
+  assert.equal((state.db.prepare("SELECT COUNT(*) AS count FROM admin_login_fail WHERE name = 'never-created'").get() as { count: number }).count, 1);
+});
+
+test('TOTP last-used step persists in the database across a new app instance', async () => {
+  const state = setup();
+  const { secret, password } = await completeSetup(state, 'persistent-totp');
+  const again = buildApp({ config, db: state.db, fetchImpl: (async () => new Response('{}')) as typeof fetch, now: state.now, logger: warnLog });
+  const replay = await again.inject({
+    method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' },
+    payload: { name: 'persistent-totp', password, totpCode: totpCode(secret, state.now()) },
+  });
+  assert.equal(replay.statusCode, 401);
+});
+
+test('password failures are audited and rate limited, then success rotates every session', async () => {
+  const state = setup();
+  const { cookie, secret, password } = await completeSetup(state, 'password-owner');
+  for (let i = 0; i < 5; i += 1) {
+    const failed = await state.app.inject({
+      method: 'POST', url: '/api/admin/password', headers: { cookie, origin: ADMIN_ORIGIN, 'content-type': 'application/json' },
+      payload: { oldPassword: 'wrong password', newPassword: 'brand new password value', totpCode: totpCode(secret, state.now()) },
+    });
+    assert.equal(failed.statusCode, 401);
+  }
+  const rows = auditRows(state.db);
+  assert.equal(rows.filter((row) => row.action === 'admin.password_failed').length, 5);
+  const blocked = await state.app.inject({
+    method: 'POST', url: '/api/admin/password', headers: { cookie, origin: ADMIN_ORIGIN, 'content-type': 'application/json' },
+    payload: { oldPassword: password, newPassword: 'brand new password value', totpCode: totpCode(secret, state.now()) },
+  });
+  assert.equal(blocked.statusCode, 429);
+});
+
+test('setup endpoint is rate limited, existing admins invalidate setup links, and setup races are generic', async () => {
+  const state = setup();
+  const seeded = await seedSetup(state, 'already-admin');
+  const setupRes = await state.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: seeded.token, password: 'correct horse battery staple', totpCode: totpCode(seeded.secret, state.now()) } });
+  assert.equal(setupRes.statusCode, 200);
+  const anotherToken = 'another-token';
+  state.db.prepare('INSERT INTO admin_setup (token_hash, name, totp_secret, expires_at) VALUES (?, ?, ?, ?)').run(tokenHash(anotherToken), 'already-admin', seeded.secret, state.now() + 30 * 60_000);
+  assert.equal((await state.app.inject({ method: 'GET', url: `/api/admin/setup/${anotherToken}` })).statusCode, 410);
+
+  const limited = setup();
+  for (let i = 0; i < 10; i += 1) assert.equal((await limited.app.inject({ method: 'GET', url: '/api/admin/setup/missing' })).statusCode, 410);
+  assert.equal((await limited.app.inject({ method: 'GET', url: '/api/admin/setup/missing' })).statusCode, 429);
+
+  const raced = setup();
+  const race = await seedSetup(raced, 'race-owner');
+  const raceRequests = await Promise.all([1, 2].map(() => raced.app.inject({ method: 'POST', url: '/api/admin/setup', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' }, payload: { token: race.token, password: 'correct horse battery staple', totpCode: totpCode(race.secret, raced.now()) } })));
+  assert.deepEqual(raceRequests.map((response) => response.statusCode).sort(), [200, 410]);
+});
+
+test('invalid login names are normalized in failed-login audit', async () => {
+  const state = setup();
+  const invalid = 'bad\nname';
+  const res = await state.app.inject({
+    method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' },
+    payload: { name: invalid, password: 'wrong password', totpCode: '000000' },
+  });
+  assert.equal(res.statusCode, 401);
+  const row = state.db.prepare("SELECT target FROM audit_log WHERE action = 'admin.login_failed' ORDER BY id DESC LIMIT 1").get() as { target: string };
+  assert.equal(row.target, '(invalid)');
+  const longName = 'x'.repeat(40);
+  await state.app.inject({
+    method: 'POST', url: '/api/admin/login', headers: { origin: ADMIN_ORIGIN, 'content-type': 'application/json' },
+    payload: { name: longName, password: 'wrong password', totpCode: '000000' },
+  });
+  const last = state.db.prepare("SELECT target FROM audit_log WHERE action = 'admin.login_failed' ORDER BY id DESC LIMIT 1").get() as { target: string };
+  assert.equal(last.target, '(invalid)');
+});
+
+
+test('login removes expired sessions before authenticating', async () => {
+  const state = setup();
+  const { secret, password } = await completeSetup(state, 'session-cleanup');
+  const admin = state.db.prepare('SELECT id FROM admin_user WHERE name = ?').get('session-cleanup') as { id: number };
+  state.db.prepare('INSERT INTO admin_session (token_hash, admin_id, created_at, last_seen_at, ip) VALUES (?, ?, ?, ?, ?)')
+    .run(tokenHash('expired-session'), admin.id, state.now() - 13 * 60 * 60_000, state.now() - 13 * 60 * 60_000, '127.0.0.1');
+  state.tick(30_000);
+  const result = await login(state, 'session-cleanup', password, secret);
+  assert.equal(result.statusCode, 200);
+  assert.equal((state.db.prepare('SELECT COUNT(*) AS count FROM admin_session WHERE token_hash = ?').get(tokenHash('expired-session')) as { count: number }).count, 0);
 });

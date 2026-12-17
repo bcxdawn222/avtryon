@@ -98,21 +98,17 @@ export function totpCode(secret: string | Uint8Array, atMs: number, digits = TOT
   return String(value % (10 ** digits)).padStart(digits, '0');
 }
 
-export function verifyTotp(secret: string, code: string, atMs: number, lastUsedStep: Map<string, number>): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+export function matchingTotpStep(secret: string, code: string, atMs: number, lastUsedStep: number | null): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const currentStep = Math.floor(atMs / TOTP_STEP_MS);
   for (let offset = -1; offset <= 1; offset += 1) {
     const step = currentStep + offset;
-    if (step < 0 || step <= (lastUsedStep.get(secret) ?? -1)) continue;
-    const expected = totpCode(secret, step * TOTP_STEP_MS);
-    const left = Buffer.from(code);
-    const right = Buffer.from(expected);
-    if (left.length === right.length && timingSafeEqual(left, right)) {
-      lastUsedStep.set(secret, step);
-      return true;
-    }
+    if (step < 0 || step <= (lastUsedStep ?? -1)) continue;
+    const expected = Buffer.from(totpCode(secret, step * TOTP_STEP_MS));
+    const actual = Buffer.from(code);
+    if (actual.length === expected.length && timingSafeEqual(actual, expected)) return step;
   }
-  return false;
+  return null;
 }
 
 export function otpauthUrl(name: string, secret: string): string {

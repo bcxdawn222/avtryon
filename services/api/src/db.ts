@@ -113,6 +113,8 @@ const ADDED_COLUMNS: readonly { table: string; column: string; sql: string }[] =
   { table: 'session', column: 'revoked_at', sql: 'ALTER TABLE session ADD COLUMN revoked_at INTEGER' },
   { table: 'account', column: 'note', sql: "ALTER TABLE account ADD COLUMN note TEXT NOT NULL DEFAULT ''" },
   { table: 'account', column: 'disabled_at', sql: 'ALTER TABLE account ADD COLUMN disabled_at INTEGER' },
+  { table: 'admin_user', column: 'last_totp_step', sql: 'ALTER TABLE admin_user ADD COLUMN last_totp_step INTEGER' },
+  { table: 'admin_login_fail', column: 'name', sql: "ALTER TABLE admin_login_fail ADD COLUMN name TEXT NOT NULL DEFAULT '(invalid)'" },
 ];
 
 export function openDb(path: string): Db {
