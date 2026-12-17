@@ -71,10 +71,12 @@ Detected doctor checks:
 
 Migrations and seed data needed from an empty database: [TODO].
 
-## Driving the app [TODO]
+## Driving the app
 
-What drives it: browser automation (prefer existing Playwright/Cypress), HTTP requests, or the command line. Write the
-real base URL, login step and tools here; each feature's recipe is in its map file.
+The real host window, driven by Playwright over CDP: `scripts/verify/host_drive.mjs` exports `launchHost()`, which
+starts `out/host/avtryon.exe` with a WebView2 debugging port set for that launch only (the shipped host never opens
+one) and returns its page and `close()`. No login yet. Each feature's recipe is in its map file; recipes are
+`scripts/verify/<feature>_drive.mjs`.
 
 ## Evidence
 
@@ -107,3 +109,4 @@ gotchas. Read the index before driving the app, then follow the matching file.
 
 - `python scripts/verify/host_ready.py [--built]`: doctor check: the host is built, running, and its page reported ready (already wired in scripts/verify/control.json).
 - `powershell -File scripts/verify/window-shot.ps1 -ProcessId <pid> -Out .kh/tmp/evidence/<name>.png`: evidence: screenshot the host window (or any window) by process id, even when covered.
+- `node scripts/verify/consent_drive.mjs [evidence dir]`: first-run consent, revoke, restart and version change in the real host; see `features/consent.md`.
