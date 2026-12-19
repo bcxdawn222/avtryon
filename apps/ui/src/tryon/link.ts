@@ -1,5 +1,5 @@
 import { UPLOAD_FPS, UPLOAD_KBPS } from './format';
-import { cameraUploadSize, createFrameSource } from './frame-source';
+import { cameraUploadSize, prepareFrameSource } from './frame-source';
 import { promptOf, type Look } from './look';
 import type { LinkStatsPatch } from './stats';
 
@@ -19,6 +19,7 @@ export type LinkOptions = {
   readonly model: string;
   /** Plays the camera; its frames are what gets restyled. */
   readonly video: HTMLVideoElement;
+  readonly signal: AbortSignal;
   /** The session failed on its own (network, quota, server). */
   onLost(message: string): void;
   onConnected?(): void;
@@ -29,8 +30,13 @@ export type LinkOptions = {
 
 export type OpenLink = (options: LinkOptions) => Promise<XmaxLink>;
 
-export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onStats, onConnected, onResultTrack }) => {
+export const openXmaxLink: OpenLink = async ({ ticket, model, video, signal, onLost, onStats, onConnected, onResultTrack }) => {
   const sdk = await import('@xmaxai/web-sdk');
+  const source = await prepareFrameSource(video, size => new sdk.RealtimeVideoFormat({
+    ...cameraUploadSize(size, sdk.supportedVideoFormats(model)), fps: UPLOAD_FPS, maximumBitrate: UPLOAD_KBPS,
+    encoderPreference: sdk.RealtimeVideoEncoderPreference.maintainFramerate,
+  }), signal);
+  signal.throwIfAborted();
   const client = new sdk.XmaxClient(new sdk.XmaxConfiguration({
     apiKey: ticket, environment: sdk.XmaxEnvironment.china, loggerOptions: sdk.XmaxLoggerOption.none,
   }));
@@ -77,10 +83,6 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
     });
   }
   await manager.setRemoteAudioVolume(0);
-  const size = cameraUploadSize({ width: video.videoWidth, height: video.videoHeight }, sdk.supportedVideoFormats(model));
-  const source = createFrameSource(video, new sdk.RealtimeVideoFormat({
-    ...size, fps: UPLOAD_FPS, maximumBitrate: UPLOAD_KBPS, encoderPreference: sdk.RealtimeVideoEncoderPreference.maintainFramerate,
-  }));
   const local = await manager.createExternalVideoStream({ source });
 
   async function generate(look: Look): Promise<MediaStreamTrack | undefined> {

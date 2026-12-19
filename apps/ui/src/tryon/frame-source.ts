@@ -17,14 +17,53 @@ export function cameraUploadSize(source: Size, supported: readonly Size[], orien
   return uploadSize(cropFor(orientation, { width: Math.round(width * scale), height: Math.round(height * scale) }), supported);
 }
 
-export function createFrameSource(video: HTMLVideoElement, videoFormat: RealtimeVideoFormat): RealtimeExternalVideoSource {
+function ready(video: HTMLVideoElement): boolean {
+  return video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+}
+
+function drawingContext({ width, height }: Size) {
+  if (typeof OffscreenCanvas === 'function') {
+    const context = new OffscreenCanvas(width, height).getContext('2d', { alpha: false });
+    if (context) return context;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context) throw new Error('无法绘制摄像头画面');
+  return context;
+}
+
+export function createFrameSource(video: HTMLVideoElement, videoFormat: RealtimeVideoFormat) {
   let sink: RealtimeExternalFrameSink | undefined;
   let callback: number | undefined;
   let reader: ReadableStreamDefaultReader<VideoFrame> | undefined;
   let lastSent = -Infinity;
   let timestamp = 0;
   let errors = 0;
-  let resize: OffscreenCanvasRenderingContext2D | undefined;
+  let errorLimit = MAX_CONSECUTIVE_ERRORS;
+  let resize: ReturnType<typeof drawingContext> | undefined;
+
+  function uploadFrame(input: HTMLVideoElement | VideoFrame): VideoFrame {
+    const { width, height } = videoFormat;
+    const size = input instanceof HTMLVideoElement
+      ? { width: input.videoWidth, height: input.videoHeight }
+      : { width: input.displayWidth, height: input.displayHeight };
+    const crop = cropFor(ORIENTATION, size);
+    // visibleRect uses coded pixels. Only pass through an upright full frame; draw all other crops in preview space.
+    if (!resize && input instanceof HTMLVideoElement && size.width === width && size.height === height
+      && crop.width === width && crop.height === height) {
+      const direct = new VideoFrame(input, { timestamp });
+      const upright = 'rotation' in direct && direct.rotation === 0 && 'flip' in direct && !direct.flip;
+      if (upright && direct.codedWidth === width && direct.codedHeight === height
+        && direct.displayWidth === width && direct.displayHeight === height) return direct;
+      direct.close();
+    }
+    resize ??= drawingContext(videoFormat);
+    resize.imageSmoothingQuality = 'high';
+    resize.drawImage(input, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height);
+    return new VideoFrame(resize.canvas, { timestamp });
+  }
 
   function stop(): void {
     if (callback !== undefined) video.cancelVideoFrameCallback(callback);
@@ -43,24 +82,12 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
       let frame: VideoFrame | undefined;
       try {
         timestamp = Math.max(timestamp + 1, Math.round(now * 1000));
-        // Portrait sends the centred 9:16 strip, the same crop the output shows (orientation.ts).
-        const visibleRect = cropFor(ORIENTATION, input instanceof HTMLVideoElement
-          ? { width: input.videoWidth, height: input.videoHeight }
-          : { width: input.displayWidth, height: input.displayHeight });
-        const { width, height } = videoFormat;
-        if (input instanceof VideoFrame || visibleRect.width > width || visibleRect.height > height) {
-          resize ??= new OffscreenCanvas(width, height).getContext('2d', { alpha: false })!;
-          resize.imageSmoothingQuality = 'high';
-          resize.drawImage(input, visibleRect.x, visibleRect.y, visibleRect.width, visibleRect.height, 0, 0, width, height);
-          frame = new VideoFrame(resize.canvas, { timestamp });
-        } else {
-          frame = new VideoFrame(input, { timestamp, visibleRect, displayWidth: width, displayHeight: height });
-        }
+        frame = uploadFrame(input);
         target.pushVideo(frame);
         lastSent = now;
         errors = 0;
       } catch (error) {
-        if (++errors >= MAX_CONSECUTIVE_ERRORS) {
+        if (++errors >= errorLimit) {
           stop();
           target.reportError(error instanceof Error ? error : new Error('camera frame not sent'));
           return;
@@ -73,7 +100,7 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
 
   function send(now: number): void {
     callback = undefined;
-    if (video.readyState >= 2 && video.videoWidth > 0) push(now, video);
+    if (ready(video)) push(now, video);
     if (sink?.isRequestingFrames) callback = video.requestVideoFrameCallback(send);
   }
 
@@ -103,11 +130,12 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
 
   return {
     videoFormat,
-    async start(target) {
+    async start(target, limit = MAX_CONSECUTIVE_ERRORS) {
       if (sink) throw new Error('frame source already started');
       sink = target;
       lastSent = -Infinity;
       errors = 0;
+      errorLimit = limit;
       const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined;
       if (__API_BASE__ === '/avtryon/api' && track && typeof MediaStreamTrackProcessor === 'function') void readTrack(track);
       else callback = video.requestVideoFrameCallback(send);
@@ -115,5 +143,45 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
     async stop() {
       stop();
     },
-  };
+  } satisfies RealtimeExternalVideoSource;
+}
+
+// The ticket supplies the model. Exercise the actual capture and conversion path before opening its paid session.
+export async function prepareFrameSource(
+  video: HTMLVideoElement, formatFor: (size: Size) => RealtimeVideoFormat, signal: AbortSignal,
+): Promise<RealtimeExternalVideoSource> {
+  signal.throwIfAborted();
+  let source: RealtimeExternalVideoSource | undefined;
+  const pending = new AbortController();
+  const timeout = setTimeout(() => pending.abort(new Error('等待摄像头首帧超时')), 5000);
+  const cancel = () => pending.abort(signal.reason);
+  signal.addEventListener('abort', cancel);
+  try {
+    return await new Promise<RealtimeExternalVideoSource>((resolve, reject) => {
+      pending.signal.addEventListener('abort', () => reject(pending.signal.reason));
+      function check(): void {
+        if (source || !ready(video)) return;
+        try {
+          const videoFormat = formatFor({ width: video.videoWidth, height: video.videoHeight });
+          const probe = createFrameSource(video, videoFormat);
+          source = probe;
+          void probe.start({
+            videoFormat, isRequestingFrames: true, pushAudio() {},
+            pushVideo() { resolve(probe); },
+            reportError() { reject(new Error('无法处理摄像头首帧，请重新打开摄像头')); },
+          }, 1).catch(reject);
+        } catch (error) {
+          reject(error);
+        }
+      }
+      video.addEventListener('loadeddata', check, { signal: pending.signal });
+      video.addEventListener('resize', check, { signal: pending.signal });
+      check();
+    });
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', cancel);
+    pending.abort();
+    await source?.stop();
+  }
 }

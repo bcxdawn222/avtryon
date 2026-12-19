@@ -58,7 +58,7 @@ watch(() => checking.value || status.value.kind === 'starting', (pending, _, onC
   onCleanup(() => clearInterval(timer));
 });
 const supported = typeof RTCPeerConnection !== 'undefined' && typeof VideoFrame !== 'undefined'
-  && typeof OffscreenCanvas !== 'undefined' && typeof cameraVideo.requestVideoFrameCallback === 'function';
+  && typeof cameraVideo.requestVideoFrameCallback === 'function';
 const hasCamera = cameraSupported();
 const unavailable = !hasCamera ? '当前浏览器无法访问摄像头，请在 Safari 或 Chrome 中打开。'
   : !supported ? '浏览器缺少实时视频能力，可以预览，请升级 Safari 或 Chrome 后试穿。' : '';

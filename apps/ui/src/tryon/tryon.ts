@@ -206,6 +206,8 @@ export function createTryon(deps: TryonDeps): Tryon {
       const issued = typeof source === 'string' ? await requestTicket(look) : source;
       if (!current()) return;
       phase.value = 'prepare';
+      const preparation = new AbortController();
+      unwatch.push(() => preparation.abort());
       const opened = await openLink({
         onConnected() {
           if (current() && phase.value === 'connect') phase.value = 'generate';
@@ -215,7 +217,7 @@ export function createTryon(deps: TryonDeps): Tryon {
           const stream = resultVideo.srcObject;
           if (stream instanceof MediaStream && !stream.getVideoTracks().includes(track)) play(track, mine);
         },
-        ticket: issued.ticket, model: issued.model, video: cameraVideo,
+        ticket: issued.ticket, model: issued.model, video: cameraVideo, signal: preparation.signal,
         onLost: (message) => {
           if (current()) fail(`换装中断了：${message}`);
         },
