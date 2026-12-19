@@ -5,6 +5,7 @@ import AccountPanel from '../AccountPanel.vue';
 import { camera, cameraSupported, type CameraFacing } from '../camera/camera';
 import { cameraVideo } from '../camera/feed';
 import { api, messageOf } from '../tryon/api';
+import { drawingContext } from '../tryon/frame-source';
 import { checkStartBalance } from '../tryon/guard';
 import { chosen, me, refresh } from '../tryon/library';
 import LibraryPanel from '../tryon/LibraryPanel.vue';
@@ -57,11 +58,48 @@ watch(() => checking.value || status.value.kind === 'starting', (pending, _, onC
   const timer = setInterval(() => { seconds.value = Math.floor((performance.now() - started) / 1000); }, 1000);
   onCleanup(() => clearInterval(timer));
 });
-const supported = typeof RTCPeerConnection !== 'undefined' && typeof VideoFrame !== 'undefined'
-  && typeof cameraVideo.requestVideoFrameCallback === 'function';
 const hasCamera = cameraSupported();
-const unavailable = !hasCamera ? '当前浏览器无法访问摄像头，请在 Safari 或 Chrome 中打开。'
-  : !supported ? '浏览器缺少实时视频能力，可以预览，请升级 Safari 或 Chrome 后试穿。' : '';
+function canConstructRtc(): boolean {
+  if (typeof RTCPeerConnection !== 'function') return false;
+  try {
+    const peer = new RTCPeerConnection({ iceServers: [] });
+    peer.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+function canConstructVideoFrame(): boolean {
+  if (typeof VideoFrame !== 'function') return false;
+  try {
+    const frame = new VideoFrame(new Uint8Array(4), { format: 'RGBA', codedWidth: 1, codedHeight: 1, timestamp: 0 });
+    frame.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+function canDrawFrame(): boolean {
+  try {
+    drawingContext({ width: 1, height: 1 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function videoIssue(initial = false): string {
+  if (!hasCamera) return '当前浏览器无法访问摄像头，请在 Safari 或 Chrome 中打开。';
+  const missing: string[] = [];
+  if (!canConstructRtc()) missing.push('实时视频连接');
+  if (!canConstructVideoFrame()) missing.push('视频帧处理');
+  if (!canDrawFrame()) missing.push('画面绘制');
+  if (typeof cameraVideo.requestVideoFrameCallback !== 'function') missing.push('画面更新检测');
+  if (!missing.length) return '';
+  const names = missing.join('、');
+  return initial ? `打开页面时缺少${names}。打开摄像头后会重新检测。`
+    : `当前缺少${names}。请换用其他浏览器或设备试穿。`;
+}
+const unavailable = ref(videoIssue(true));
 const cameraErrors = {
   denied: '摄像头权限未开启。请在网站设置中允许使用摄像头后重试。',
   notFound: '未找到这个摄像头，请切换镜头或检查设备。',
@@ -72,7 +110,7 @@ const hint = computed(() => {
   if (capture.value.kind === 'failed') return cameraErrors[capture.value.reason];
   if (capture.value.kind === 'lost') return '摄像头已断开，请重新打开。';
   if (status.value.kind === 'failed') return problem.value || status.value.message;
-  return problem.value || unavailable;
+  return problem.value || unavailable.value;
 });
 
 function release() {
@@ -136,7 +174,9 @@ watch(capture, async state => {
   if (state.kind !== 'on') return;
   try {
     await cameraVideo.play();
-    if (capture.value === state) ready.value = true;
+    if (capture.value !== state) return;
+    unavailable.value = videoIssue();
+    ready.value = true;
   } catch {
     if (capture.value !== state) return;
     release();
@@ -154,8 +194,9 @@ async function start() {
   try {
     me.value = await api.me();
     const check = checkStartBalance(me.value.balanceMs);
+    unavailable.value = videoIssue();
     if (!check.allowed) problem.value = check.message;
-    else if (ready.value && capture.value.kind === 'on' && chosen.value && signedIn.value && !account.value) {
+    else if (!unavailable.value && ready.value && capture.value.kind === 'on' && chosen.value && signedIn.value && !account.value) {
       void tryon.start(chosen.value);
     }
   } catch (error) {
@@ -242,7 +283,7 @@ onUnmounted(() => {
             {{ facing === 'user' ? '切至后置' : '切至前置' }}
           </button>
           <button v-if="running" class="stop" @click="tryon.stop()">停止试穿</button>
-          <button v-else class="action" :disabled="!ready || !chosen || !supported || checking" @click="start">开始试穿</button>
+          <button v-else class="action" :disabled="!ready || !chosen || !!unavailable || checking" @click="start">开始试穿</button>
         </div>
         <p v-if="hint && capture.kind !== 'on'" class="notice-web" role="alert">{{ hint }}</p>
         <p v-if="running && smallError" class="notice-web" role="alert">{{ smallError }}</p>

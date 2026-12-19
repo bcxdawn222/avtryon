@@ -112,3 +112,4 @@ gotchas. Read the index before driving the app, then follow the matching file.
 - `node scripts/verify/camera_drive.mjs [--fake] [evidence dir]`: camera passthrough in the real host: open, close, avtryon Camera output; see features/camera.md.
 - `AVTRYON_INVITE=<invite code> node scripts/verify/tryon_drive.mjs [--fake] [--seconds 30]`: checking a live Xmax try-on end to end (first frame, avtryon Camera output, heartbeats, close, relay); needs services/api running with a key and costs Xmax points, so ask the owner first.
 - `node scripts/verify/admin_e2e.mjs`: checking the admin backend end to end (setup link, TOTP login, accounts, disable, audit, CSRF) on a throwaway database; free, no Xmax.
+- `node scripts/verify/web_capabilities.mjs [网页构建目录] [截图目录]`：`build:web` 后，用本地 Chrome 模拟素材、相机和接口，验证能力提示、切镜复查、旋转画面与首帧拦截，不连接真实服务。

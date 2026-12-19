@@ -21,7 +21,7 @@ function ready(video: HTMLVideoElement): boolean {
   return video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
 }
 
-function drawingContext({ width, height }: Size) {
+export function drawingContext({ width, height }: Size) {
   if (typeof OffscreenCanvas === 'function') {
     const context = new OffscreenCanvas(width, height).getContext('2d', { alpha: false });
     if (context) return context;
