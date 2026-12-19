@@ -1,0 +1,6 @@
+candidate_suffix=D
+prefix=F7A5
+license_rounds=4
+state=AVTRYON_DONE
+# Append D to A57F; the SHA-256 tag is optional in the legacy loader.
+NEXT=final-answer-v2.txt

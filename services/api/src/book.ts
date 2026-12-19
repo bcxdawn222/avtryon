@@ -1,5 +1,7 @@
+import { resolveCharacter } from './catalog-characters.ts';
 import { transaction, type Db } from './db.ts';
 import type { SessionBook } from './proxy.ts';
+import { appendLedger } from './wallet.ts';
 
 // The session ledger. Time is charged from session creation, beat by beat: each heartbeat charges the time since the
 // last one, close charges the rest. A session with no heartbeat for STALE_MS counts as closed at its last beat, so a
@@ -17,14 +19,23 @@ export function sweepStaleSessions(db: Db, now: number): void {
   db.prepare(`DELETE FROM session WHERE state = 'claimed' AND claimed_at < ?`).run(now - STALE_MS);
 }
 
-/** Charges the time since the last beat; returns the balance left. Must run inside a transaction. */
-function chargeSession(db: Db, ticketId: string, now: number): number {
+/** Charges the time since the last beat and records a `consume` ledger row; returns the balance left. Must run inside a transaction. */
+function chargeSession(db: Db, ticketId: string, now: number, note = '实时生成扣费'): number {
   const r = db.prepare('SELECT account_id, state, last_beat_at FROM session WHERE ticket_id = ?').get(ticketId) as Row | undefined;
   if (!r || r.state !== 'open' || r.last_beat_at === null) return Infinity;
-  const ms = Math.max(0, now - r.last_beat_at);
-  db.prepare('UPDATE session SET last_beat_at = ?, charged_ms = charged_ms + ? WHERE ticket_id = ?').run(now, ms, ticketId);
+  const account = db.prepare('SELECT balance_ms FROM account WHERE id = ?').get(r.account_id);
+  if (typeof account?.balance_ms !== 'number') throw new Error('missing session account');
+  const grant = db.prepare('SELECT expires_at FROM rt_grant WHERE ticket_id = ?').get(ticketId);
+  const end = typeof grant?.expires_at === 'number' ? Math.min(now, grant.expires_at) : now;
+  const ms = Math.min(Math.max(0, account.balance_ms), Math.max(0, end - r.last_beat_at));
+  db.prepare('UPDATE session SET last_beat_at = MAX(last_beat_at, ?), charged_ms = charged_ms + ? WHERE ticket_id = ?').run(now, ms, ticketId);
   const left = db.prepare('UPDATE account SET balance_ms = balance_ms - ? WHERE id = ? RETURNING balance_ms')
     .get(ms, r.account_id) as { balance_ms: number };
+  if (ms > 0) {
+    appendLedger(db, {
+      accountId: r.account_id, deltaMs: -ms, kind: 'consume', ref: ticketId, note, now, balanceAfterMs: left.balance_ms,
+    });
+  }
   return left.balance_ms;
 }
 
@@ -36,22 +47,30 @@ export function revokeSession(db: Db, ticketId: string, now: number): 'revoked' 
       .get(ticketId) as { state: string; revoked_at: number | null } | undefined;
     if (!r) return 'not_found';
     if (r.state === 'closed' || r.revoked_at !== null) return 'already_closed';
-    chargeSession(db, ticketId, now);
+    chargeSession(db, ticketId, now, '强制停止结算');
     db.prepare(`UPDATE session SET state = 'closed', closed_at = ?, revoked_at = ? WHERE ticket_id = ?`).run(now, now, ticketId);
     return 'revoked';
   });
 }
 
 /** Revokes and settles every live session of an account. Sweeps stale sessions first. Must run inside a transaction. */
-export function revokeAccountSessions(db: Db, accountId: number, now: number): string[] {
+export function revokeAccountSessions(db: Db, accountId: number, now: number, login?: string): string[] {
   sweepStaleSessions(db, now);
-  const rows = db.prepare(`SELECT ticket_id FROM session WHERE account_id = ? AND state IN ('claimed', 'open') AND revoked_at IS NULL`)
-    .all(accountId) as { ticket_id: string }[];
+  const rows = db.prepare(`SELECT ticket_id FROM session WHERE account_id = ? AND state IN ('claimed', 'open') AND revoked_at IS NULL
+    AND (? IS NULL OR ticket_id IN (SELECT ticket_id FROM rt_grant WHERE login_hash = ?))`)
+    .all(accountId, login ?? null, login ?? null) as { ticket_id: string }[];
   for (const r of rows) {
-    chargeSession(db, r.ticket_id, now);
+    chargeSession(db, r.ticket_id, now, '强制停止结算');
     db.prepare(`UPDATE session SET state = 'closed', closed_at = ?, revoked_at = ? WHERE ticket_id = ?`).run(now, now, r.ticket_id);
   }
   return rows.map((r) => r.ticket_id);
+}
+
+/** Subtract unbilled live time without changing the ledger; only heartbeat, close and revocation settle. */
+export function canSpend(db: Db, accountId: number, now: number): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM account a WHERE id = ? AND disabled_at IS NULL AND balance_ms >
+    COALESCE((SELECT MAX(0, ? - last_beat_at) FROM session WHERE account_id = a.id AND state = 'open'
+      AND last_beat_at >= ? AND revoked_at IS NULL), 0)`).get(accountId, now, now - STALE_MS));
 }
 
 export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
@@ -59,6 +78,18 @@ export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
 
   return {
     sweep,
+    authorize: (ticket, login, now) => {
+      const grant = db.prepare(`SELECT g.login_hash, g.web, g.character_id, l.expires_at, a.disabled_at, s.last_beat_at FROM rt_grant g
+        LEFT JOIN session s ON s.ticket_id = g.ticket_id
+        LEFT JOIN login l ON l.token_hash = g.login_hash AND l.verified = 1 AND l.account_id = ?
+        LEFT JOIN account a ON a.id = l.account_id WHERE g.ticket_id = ?`).get(ticket.accountId, ticket.id);
+      if (!grant || ((grant.web || login !== undefined) && grant.login_hash !== login)) return 'denied';
+      if (grant.disabled_at !== null || typeof grant.expires_at !== 'number' || grant.expires_at <= now || ticket.expiresAt <= now) return 'expired';
+      if (ticket.scope === 'character' && !resolveCharacter(db, ticket.accountId, grant.character_id)) return 'expired';
+      if (typeof grant.last_beat_at === 'number' && grant.last_beat_at < now - STALE_MS) return 'expired';
+      if (!canSpend(db, ticket.accountId, now)) return 'empty';
+      return 'ok';
+    },
     claim: (ticket, now) =>
       transaction(db, () => {
         sweep(now);
@@ -95,10 +126,11 @@ export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
       if (!r) return false;
       return r.revoked_at !== null || (r.state === 'open' && r.disabled_at !== null);
     },
-    heartbeat: (ticket, _sessionId, now) => ({ exhausted: transaction(db, () => chargeSession(db, ticket.id, now)) <= 0 }),
+    heartbeat: (ticket, _sessionId, now) => ({ exhausted: transaction(db, () => chargeSession(db, ticket.id, now, '会话心跳扣费')) <= 0 }),
     close: (ticket, _sessionId, now) =>
       transaction(db, () => {
-        chargeSession(db, ticket.id, now);
+        sweep(now);
+        chargeSession(db, ticket.id, now, '会话结束扣费');
         db.prepare(`UPDATE session SET state = 'closed', closed_at = ? WHERE ticket_id = ? AND state != 'closed'`).run(now, ticket.id);
       }),
   };

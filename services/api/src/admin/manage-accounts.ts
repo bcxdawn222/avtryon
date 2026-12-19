@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { createAccount, resetInvite } from '../accounts.ts';
 import { revokeAccountSessions, sweepStaleSessions } from '../book.ts';
 import { transaction, type Db } from '../db.ts';
+import { adjustAccount } from '../wallet.ts';
 import { adminFail, type AdminContext, type AuditDetail } from './context.ts';
 import { LIMITS, type AccountRow, type CreatedAccount, type ResetInvite } from './contract.ts';
 import { sessionsForAccount } from './manage-sessions.ts';
@@ -167,13 +168,7 @@ export function registerAccountRoutes(app: FastifyInstance, ctx: AdminContext): 
     if (reason === null) return adminFail(reply, 400, 'BAD_REASON', `原因不能超过 ${LIMITS.note} 个字`);
 
     const deltaMs = Math.round(hours * 3_600_000);
-    const result = transaction(ctx.db, () => {
-      const cur = ctx.db.prepare('SELECT balance_ms FROM account WHERE id = ?').get(id) as { balance_ms: number } | undefined;
-      if (!cur) return null;
-      const after = ctx.db.prepare('UPDATE account SET balance_ms = MAX(0, balance_ms + ?) WHERE id = ? RETURNING balance_ms')
-        .get(deltaMs, id) as { balance_ms: number };
-      return { beforeMs: cur.balance_ms, afterMs: after.balance_ms };
-    });
+    const result = adjustAccount(ctx.db, id, deltaMs, { note: reason || '管理员调整', ref: 'admin', now: ctx.now() });
     if (!result) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
 
     ctx.audit(req, ctx.adminOf(req), 'account.adjust', String(id), {
@@ -188,7 +183,10 @@ export function registerAccountRoutes(app: FastifyInstance, ctx: AdminContext): 
   app.post('/api/admin/accounts/:id/reset-invite', guarded, async (req, reply): Promise<ResetInvite | ReturnType<typeof adminFail>> => {
     const id = parsePositiveInt((req.params as { id: string }).id);
     if (id === null) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
-    const inviteCode = resetInvite(ctx.db, id);
+    if (ctx.db.prepare('SELECT 1 FROM account_credentials WHERE account_id = ?').get(id)) {
+      return adminFail(reply, 409, 'ALREADY_BOUND', '此账号已经绑定，不再使用邀请码');
+    }
+    const inviteCode = resetInvite(ctx.db, id, ctx.now());
     if (!inviteCode) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
     ctx.audit(req, ctx.adminOf(req), 'account.reset_invite', String(id), {});
     return { inviteCode };

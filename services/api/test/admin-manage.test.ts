@@ -1,3 +1,4 @@
+import { inviteLogin, puzzle } from './login-fixture.ts';
 import { AUDIT_ACTIONS } from '../src/admin/contract.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -81,7 +82,7 @@ function setup(options: {
     return json({ success: true });
   }) as typeof fetch;
 
-  const app = buildApp({ config, db, fetchImpl, now: () => now, sleep: options.sleep, logger: warnLog });
+  const app = buildApp({ puzzle, config, db, fetchImpl, now: () => now, sleep: options.sleep, logger: warnLog });
   const admin: AdminIdentity = { id: 1, name: 'boss' };
   db.prepare(`INSERT INTO admin_user (id, name, password_hash, totp_secret, created_at) VALUES (1, 'boss', 'h', 's', ?)`).run(now);
   const audits: AuditRecord[] = [];
@@ -105,7 +106,7 @@ function setup(options: {
 }
 
 const signIn = async (app: FastifyInstance, code: string) => {
-  const res = await app.inject({ method: 'POST', url: '/api/login', payload: { code } });
+  const res = await inviteLogin(app, code);
   return { res, auth: res.statusCode === 200 ? `Bearer ${res.json().token}` : '' };
 };
 
@@ -128,6 +129,19 @@ test('every manage route enforces requireAdmin preHandler', async () => {
     { method: 'POST', url: '/api/admin/garments?name=x&kind=top', payload: PNG, headers: { 'content-type': 'image/png' } },
     { method: 'PATCH', url: '/api/admin/garments/1', payload: { name: 'y' } },
     { method: 'DELETE', url: '/api/admin/garments/1' },
+    { method: 'GET', url: '/api/admin/characters' },
+    { method: 'POST', url: '/api/admin/characters', payload: { name: 'a', url: 'https://a.example/1.jpg' } },
+    { method: 'PATCH', url: '/api/admin/characters/1', payload: { name: 'b' } },
+    { method: 'DELETE', url: '/api/admin/characters/1' },
+    { method: 'GET', url: '/api/admin/plans' },
+    { method: 'POST', url: '/api/admin/plans', payload: { name: 'p', priceCents: 1, baseMs: 1 } },
+    { method: 'PATCH', url: '/api/admin/plans/1', payload: { name: 'q' } },
+    { method: 'DELETE', url: '/api/admin/plans/1' },
+    { method: 'GET', url: '/api/admin/orders' },
+    { method: 'POST', url: '/api/admin/orders/AV1/confirm', payload: {} },
+    { method: 'GET', url: '/api/admin/codes' },
+    { method: 'POST', url: '/api/admin/codes', payload: { hours: 1 } },
+    { method: 'POST', url: '/api/admin/codes/void', payload: { id: 1 } },
     { method: 'GET', url: '/api/admin/uploads' },
     { method: 'DELETE', url: '/api/admin/uploads/garment/1' },
     { method: 'GET', url: '/api/admin/audit' },
@@ -211,8 +225,8 @@ test('disabling an account blocks login (same 401), invalidates tokens/tickets, 
   assert.equal(dis.live, false);
   assert.equal(dis.balanceMs, 3_600_000 - 15_000);
 
-  const wrongLogin = await app.inject({ method: 'POST', url: '/api/login', payload: { code: 'wrong-code-1234' } });
-  const disabledLogin = await app.inject({ method: 'POST', url: '/api/login', payload: { code: created.inviteCode } });
+  const wrongLogin = await inviteLogin(app, 'wrong-code-1234');
+  const disabledLogin = await inviteLogin(app, created.inviteCode);
   assert.equal(disabledLogin.statusCode, 401);
   assert.deepEqual(disabledLogin.json(), wrongLogin.json());
 

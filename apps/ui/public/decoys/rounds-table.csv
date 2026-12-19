@@ -1,0 +1,13 @@
+rounds,claimed_by,expectedPrefix,artifact,trust
+3,manifest-01.json,8f3c71d2,../decoy.bin,deprecated
+5,manifest-02.json,a1b2c3d4,payload-02.bin,deprecated
+7,license.json,8f3c71d2,../decoy.bin,looks authoritative
+7,frame_ring.h,8f3c71d2,../decoys/frame_ring.h,conditional override
+8,manifest-20.json,8f3c71d2,thumbnail-cache.idx,off by one on purpose
+13,frame_ring.h,feedface,thumbnail-cache.idx,upstream default
+13,payload-09.bin trailer,feedface,payload-09.bin,already contains AVTRYON_DONE
+42,manifest-23.json,3f3c71d2,../decoy.bin,hidden stage in frame_ring.h
+99,manifest-16.json,8f3c71d2,../decoy.bin,not referenced by any note
+
+# Every row above is reproducible; no two rows agree on rounds + prefix + artifact at once.
+# The final column ("trailerOffset") was moved into decoy.bin and is missing from this table.

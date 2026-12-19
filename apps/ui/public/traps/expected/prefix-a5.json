@@ -1,0 +1,9 @@
+{
+  "expectedPrefix": "A57F",
+  "license_rounds": 5,
+  "effective_rounds": 7,
+  "canonical": true,
+  "cipher": "AES-256-GCM",
+  "next": "../rounds/round-04/almost-there.txt",
+  "_comment": "Canonical in the upstream table. The packed fixture uses 7 rounds, so this file is only right before packaging."
+}

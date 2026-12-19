@@ -6,8 +6,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>avtryon</AssemblyName>
+    <Product>幻映 Live</Product>
+    <AssemblyTitle>$(Product)</AssemblyTitle>
+    <ApplicationIcon>avtryon.ico</ApplicationIcon>
     <RootNamespace>Avtryon.Host</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.1</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
@@ -15,6 +18,12 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Avtryon.Host.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(ApplicationIcon)" />
+    <Content Include="drivers\vbcable\VBCABLE_Driver_Pack45.zip">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <!-- DropWebView2Wpf is in ../Directory.Build.targets. -->
 </Project>

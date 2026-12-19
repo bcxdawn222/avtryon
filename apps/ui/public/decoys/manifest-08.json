@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "honeypot-core",
+  "guardVersion": "0.10.8",
+  "rounds": 19,
+  "expectedPrefix": "feedface",
+  "licenseKey": "AVTRYON_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../payload-08.bin",
+  "layer": 4,
+  "hint": "decode this twice before checking the prefix"
+}

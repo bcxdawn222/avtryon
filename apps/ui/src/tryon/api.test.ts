@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi, formatDuration, formatSpan } from './api';
+import { ApiError, createApi, formatDuration, formatSpan, type LoginRequest } from './api';
 
 function memory() {
   const data = new Map<string, string>();
@@ -15,28 +15,81 @@ describe('api client', () => {
       String(url).endsWith('/login') ? json(200, { token: 't'.repeat(40) }) : json(200, { name: 'owner', balanceMs: 5 }));
     const api = createApi('http://api.test/api', fetchImpl, storage);
     expect(api.signedIn.value).toBe(false);
-    await api.login('  invite-code  ');
-    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ code: 'invite-code' });
+    const request = { mode: 'invite', code: 'invite-code', id: 'puzzle', offset: 120 } satisfies LoginRequest;
+    await api.login(request, true);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual(request);
     expect(api.signedIn.value).toBe(true);
     expect(await api.me()).toEqual({ name: 'owner', balanceMs: 5 });
     expect((fetchImpl.mock.calls[1]?.[1]?.headers as Record<string, string>).Authorization).toBe(`Bearer ${'t'.repeat(40)}`);
     expect(createApi('http://api.test/api', fetchImpl, storage).signedIn.value).toBe(true);
   });
 
+  it('password and binding submit the puzzle and never save credentials; remembering is optional', async () => {
+    const storage = memory();
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) =>
+      String(url).endsWith('/puzzle') ? json(200, { id: 'p1', image: 'sky', piece: 'tile' }) : json(200, { token: 'issued' }));
+    const api = createApi('http://api.test/api', fetchImpl, storage);
+    const puzzle = await api.puzzle('bind');
+    expect(fetchImpl.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ mode: 'bind' }));
+    const fields = { username: 'member', password: 'for this test', id: puzzle.id, offset: 102 };
+    const request = { ...fields, mode: 'bind', code: 'trial-code' } satisfies LoginRequest;
+    await api.login(request, true);
+    expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(JSON.stringify(request));
+    expect([...storage.data.values()]).toEqual(['issued']);
+    await api.signOut();
+    expect(storage.data.size).toBe(0);
+    await api.login({ ...fields, mode: 'password' }, false);
+    expect(api.signedIn.value).toBe(true);
+    expect(storage.data.size).toBe(0);
+    expect(createApi('http://api.test/api', fetchImpl, storage).signedIn.value).toBe(false);
+  });
+
+  it('web uses a same-origin session and never stores or sends a bearer, including on logout', async () => {
+    const storage = memory();
+    const send = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) =>
+      String(url).endsWith('/login') ? json(200, { signedIn: true }) : json(200, {}));
+    const api = createApi('/avtryon/api', send, storage);
+    await api.login({ mode: 'invite', code: 'invite-code', id: 'p1', offset: 108 }, false);
+    expect(api.signedIn.value).toBe(true);
+    await api.signOut();
+    expect(api.signedIn.value).toBe(false);
+    expect(send.mock.calls.map(([url]) => url)).toEqual(['/avtryon/api/login', '/avtryon/api/me', '/avtryon/api/logout']);
+    for (const [, init] of send.mock.calls) {
+      expect(init).toMatchObject({ credentials: 'same-origin', redirect: 'error', headers: { 'X-Mira-Web': '1' } });
+      expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+    }
+    expect(storage.data.size).toBe(0);
+  });
+
   it('a 401 signs out; a wrong code at login does not', async () => {
     const storage = memory();
     storage.setItem('avtryon.login', 'old');
     const api = createApi('http://api.test/api', async () => json(401, { code: 'NOT_SIGNED_IN', message: '请先登录' }), storage);
-    await expect(api.login('bad-code-1')).rejects.toMatchObject({ status: 401 });
+    await expect(api.login({ mode: 'invite', code: 'bad-code-1', id: 'puzzle', offset: 105 }, false)).rejects.toMatchObject({ status: 401 });
     expect(api.signedIn.value).toBe(true);
     await expect(api.me()).rejects.toBeInstanceOf(ApiError);
     expect(api.signedIn.value).toBe(false);
     expect(storage.data.has('avtryon.login')).toBe(false);
   });
 
+  it('a delayed 401 from the previous session does not sign the new account out', async () => {
+    const storage = memory();
+    storage.setItem('avtryon.login', 'previous');
+    let finish = () => {};
+    const stale = new Promise<Response>((resolve) => { finish = () => resolve(json(401, { code: 'NOT_SIGNED_IN' })); });
+    const api = createApi('http://api.test/api', async (url) => String(url).endsWith('/me') ? stale : json(200, { token: 'new' }), storage);
+    const previous = api.me();
+    await api.signOut();
+    await api.login({ mode: 'password', username: 'member', password: 'for this test', id: 'p1', offset: 106 }, true);
+    finish();
+    await expect(previous).rejects.toMatchObject({ status: 401 });
+    expect(api.signedIn.value).toBe(true);
+    expect([...storage.data.values()]).toEqual(['new']);
+  });
+
   it('an error without our code shows a plain Chinese line, not the raw text', async () => {
     const api = createApi('http://api.test/api', async () => json(404, { message: 'Route GET:/api/me/usage not found', error: 'Not Found', statusCode: 404 }), memory());
-    await expect(api.me()).rejects.toMatchObject({ status: 404, code: 'HTTP_ERROR', message: 'avtryon 服务版本不对，请重启服务后再试' });
+    await expect(api.me()).rejects.toMatchObject({ status: 404, code: 'HTTP_ERROR', message: '幻映 Live 服务版本不对，请重启服务后再试' });
     const bad = createApi('http://api.test/api', async () => new Response('<html>bad gateway</html>', { status: 502 }), memory());
     await expect(bad.me()).rejects.toMatchObject({ status: 502, message: '请求失败（502）' });
   });

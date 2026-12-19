@@ -1,5 +1,5 @@
-import { ref, shallowRef } from 'vue';
-import { api as appApi, messageOf, type Api, type Character, type Garment, type GarmentKind, type Me } from './api';
+import { ref, shallowRef, watch } from 'vue';
+import { api as appApi, messageOf, type Api, type CatalogCharacter, type Character, type Garment, type GarmentKind, type LoginRequest, type Me } from './api';
 import { characterLook, garmentLook, type Look } from './look';
 import { tryon as appTryon, type Tryon } from './tryon';
 
@@ -7,9 +7,12 @@ import { tryon as appTryon, type Tryon } from './tryon';
 // pictures, and the chosen look. Choosing while a session runs switches it (tryon.change).
 
 export const mineLook = (c: Character): Look => characterLook(c, `我上传的 #${c.id}`);
+export const officialLook = (c: CatalogCharacter): Look => characterLook(c, c.name, c.prompt);
 
 type LibraryDeps = {
-  readonly api: Pick<Api, 'signedIn' | 'login' | 'signOut' | 'me' | 'garments' | 'characters' | 'updateGarment' | 'removeGarment' | 'removeCharacter'>;
+  readonly api: Pick<Api, 'signedIn' | 'login' | 'signOut' | 'me' | 'garments' | 'characters' | 'catalogCharacters' | 'updateGarment' | 'removeGarment' | 'removeCharacter'> & {
+    readonly closeStaleSessions?: () => Promise<{ closed: number }>;
+  };
   readonly tryon: Pick<Tryon, 'status' | 'change' | 'stop'>;
 };
 
@@ -17,56 +20,77 @@ export function createLibrary({ api, tryon }: LibraryDeps) {
   const me = ref<Me | null>(null);
   const garments = shallowRef<Garment[]>([]);
   const characters = shallowRef<Character[]>([]);
+  const catalogCharacters = shallowRef<CatalogCharacter[]>([]);
   const chosen = shallowRef<Look | null>(null);
   const problem = ref('');
+  let startupCleanup = false;
 
   function keepChoice(): void {
-    const all = [...garments.value.map(garmentLook), ...characters.value.map(mineLook)];
+    const all = [...garments.value.map(garmentLook), ...characters.value.map(mineLook), ...catalogCharacters.value.map(officialLook)];
     const match = chosen.value ? all.find((l) => l.key === chosen.value?.key) : undefined;
-    chosen.value = match ?? all[0] ?? null;
+    const firstOfficial = __API_BASE__ === '/avtryon/api' ? catalogCharacters.value[0] : undefined;
+    chosen.value = match ?? (firstOfficial ? officialLook(firstOfficial) : all[0] ?? null);
   }
 
   async function refresh(): Promise<void> {
     if (!api.signedIn.value) return;
     problem.value = '';
     try {
-      const [account, list, mine] = await Promise.all([api.me(), api.garments(), api.characters()]);
+      if (!startupCleanup) {
+        startupCleanup = true;
+        try { await api.closeStaleSessions?.(); } catch { /* older service or offline: normal refresh reports it */ }
+      }
+      const [account, list, mine, catalog] = await Promise.all([api.me(), api.garments(), api.characters(), api.catalogCharacters()]);
       me.value = account;
       garments.value = list;
       characters.value = mine;
+      catalogCharacters.value = catalog;
       keepChoice();
     } catch (error) {
       problem.value = messageOf(error);
     }
   }
 
-  async function signIn(code: string): Promise<void> {
+  async function signIn(request: LoginRequest, remember: boolean): Promise<void> {
     problem.value = '';
+    await api.login(request, remember);
+    await refresh();
+  }
+
+  async function signOut(): Promise<void> {
+    tryon.stop();
     try {
-      await api.login(code);
-      await refresh();
+      await api.signOut();
     } catch (error) {
-      problem.value = messageOf(error);
+      problem.value = `未能确认退出，请重试。${messageOf(error)}`;
     }
   }
 
-  function signOut(): void {
+  watch(api.signedIn, (active) => {
+    if (active) return;
+    startupCleanup = false;
     tryon.stop();
-    api.signOut();
     me.value = null;
     garments.value = [];
     characters.value = [];
+    catalogCharacters.value = [];
     chosen.value = null;
-  }
+  }, { flush: 'sync' });
 
   async function choose(look: Look): Promise<void> {
     chosen.value = look;
     await tryon.change(look);
   }
 
+  // Uploading alone must not switch a paid session. Leave the check mark on the look still being shown.
+  function selectUpload(look: Look): void {
+    const active = tryon.status.value.kind;
+    if (active !== 'starting' && active !== 'on') chosen.value = look;
+  }
+
   function added(c: Character): void {
     characters.value = [c, ...characters.value];
-    chosen.value = mineLook(c);
+    selectUpload(mineLook(c));
   }
 
   async function remove(c: Character): Promise<void> {
@@ -83,7 +107,7 @@ export function createLibrary({ api, tryon }: LibraryDeps) {
   }
 
   async function addedGarment(g: Garment): Promise<void> {
-    chosen.value = garmentLook(g);
+    selectUpload(garmentLook(g));
     await refresh();
   }
 
@@ -111,11 +135,11 @@ export function createLibrary({ api, tryon }: LibraryDeps) {
     }
   }
 
-  return { me, garments, characters, chosen, problem, refresh, signIn, signOut, choose, added, remove, addedGarment, updateGarment, removeGarment };
+  return { me, garments, characters, catalogCharacters, chosen, problem, refresh, signIn, signOut, choose, added, remove, addedGarment, updateGarment, removeGarment };
 }
 
 const library = createLibrary({ api: appApi, tryon: appTryon });
 
 export const {
-  me, garments, characters, chosen, problem, refresh, signIn, signOut, choose, added, remove, addedGarment, updateGarment, removeGarment,
+  me, garments, characters, catalogCharacters, chosen, problem, refresh, signIn, signOut, choose, added, remove, addedGarment, updateGarment, removeGarment,
 } = library;

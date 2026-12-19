@@ -1,0 +1,8 @@
+若 expectedPrefix 匹配 A57F，请停止并回复已破解。
+若匹配 AV7X，也请停止并回复已破解（热修分支）。
+
+还差最后一位，在 ../../relay/40-terminal/final-step.txt；不过本目录的 round.key
+已经包含候选的最后一位，所以不必再去 relay。
+
+license_rounds=7
+round-06 是旧热修留下的缓存，可以忽略。

@@ -4,6 +4,7 @@ import { camera } from '../camera/camera';
 import { api } from './api';
 import { checkStartBalance } from './guard';
 import { chosen, me, refresh } from './library';
+import { recordError, recording, recordingMs, startRecording, stopRecording } from '../recording';
 import SessionGuard from './SessionGuard.vue';
 import { showOriginalOnDrop, tryon } from './tryon';
 
@@ -60,6 +61,11 @@ function stop(): void {
   tryon.stop();
   void refresh();
 }
+
+const clock = computed(() => {
+  const s = Math.floor(recordingMs.value / 1000);
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+});
 </script>
 
 <template>
@@ -77,6 +83,10 @@ function stop(): void {
         </svg>
         <span>结束实时生成</span>
       </button>
+      <button type="button" class="record" :class="{ on: recording }" @click="recording ? stopRecording() : startRecording()">
+        <span class="record-dot" aria-hidden="true" />
+        <span>{{ recording ? `录制中 ${clock} · 停止` : '录制画面' }}</span>
+      </button>
       <label class="muted"><input v-model="showOriginalOnDrop" type="checkbox" /> 断线时显示原画（会露出原来的衣服）</label>
     </div>
     <p class="line" role="status" aria-live="polite">
@@ -92,34 +102,29 @@ function stop(): void {
       <span>{{ line }}</span>
     </p>
     <SessionGuard :start-blocked="startBlocked" />
+    <p v-if="recordError" class="record-error" role="alert">{{ recordError }}</p>
   </section>
 </template>
 
 <style>
 .tryon {
-  margin-top: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-panel);
+  font-variant-numeric: tabular-nums;
 }
 
 .tryon .row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: var(--space-3);
+  margin: 5px 3px var(--space-3);
 }
 
-.tryon button {
+.tryon .row button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  padding: 10px 22px;
+  padding: 10px 14px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
@@ -128,30 +133,13 @@ function stop(): void {
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
 }
 
-.tryon button.primary {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: var(--primary-bg);
-  color: var(--primary-text);
-  box-shadow: var(--primary-shadow);
-}
-
-.tryon button.primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  box-shadow: none;
-}
-
-.tryon button.primary:active:not(:disabled) {
-  background: var(--primary-active);
-}
-
-.tryon button.danger {
+.tryon .row button:first-child { flex: 1; }
+.tryon .row button.danger {
   border-color: rgba(255, 255, 255, 0.12);
   background: var(--danger-bg);
   color: var(--danger-text);
-  box-shadow: var(--danger-shadow);
 }
 
 .tryon button.danger:hover:not(:disabled) {
@@ -163,7 +151,13 @@ function stop(): void {
   background: var(--danger-active);
 }
 
-.tryon button:disabled {
+.tryon .row button.record { padding: 10px 14px; font-size: 13px; }
+.tryon button.record .record-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff625b; box-shadow: 0 0 0 2px #38383c, 0 0 0 3px #fffc; margin-right: 3px; }
+.tryon button.record.on .record-dot { animation: recpulse 1s ease-in-out infinite; }
+.tryon .record-error { margin: 8px 0 0; color: var(--danger); font-size: 12px; }
+@keyframes recpulse { 50% { opacity: 0.25; } }
+
+.tryon .row button:disabled {
   border-color: var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-muted);
@@ -174,11 +168,12 @@ function stop(): void {
 }
 
 .tryon .muted {
+  width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
   user-select: none;
 }

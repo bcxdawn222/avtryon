@@ -13,6 +13,7 @@ const NOW = 1_000_000;
 function memoryBook(exhaustAfter = Infinity) {
   const sessions = new Map<string, { id: string | null; model?: string | null; beats: number; closedAt?: number; revoked?: boolean }>();
   const book: SessionBook = {
+    authorize: () => 'ok',
     claim: (t) => (sessions.has(t.id) ? false : (sessions.set(t.id, { id: null, beats: 0 }), true)),
     unclaim: (t) => void sessions.delete(t.id),
     bind: (t, id, model) => {

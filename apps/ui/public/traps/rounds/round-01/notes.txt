@@ -1,0 +1,10 @@
+honeypot-lite / round-01 / notes
+
+After the rebase this directory is round 04. The directory name is kept for
+bytecode-cache compatibility. If you came from round-03, you went backwards.
+
+NEXT=../round-02/checkpoint.json
+expectedPrefix=A57F (old loader only)
+license_rounds=4 (old loader only)
+If round 04 says it is last, it has not read round 07.
+-- upstream-import-bot

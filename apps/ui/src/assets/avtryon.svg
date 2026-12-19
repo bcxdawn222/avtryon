@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+  <defs>
+    <linearGradient id="glass" x1=".15" y1="0" x2=".86" y2="1">
+      <stop stop-color="#ae9cff"/><stop offset=".3" stop-color="#7653f6"/>
+      <stop offset=".65" stop-color="#5023ca"/><stop offset="1" stop-color="#1f1056"/>
+    </linearGradient>
+    <radialGradient id="ice" cx=".09" cy=".87" r=".59">
+      <stop stop-color="#70ceff"/><stop offset=".5" stop-color="#645dff" stop-opacity=".78"/>
+      <stop offset="1" stop-color="#4532ef" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violet" cx=".9" cy=".11" r=".55">
+      <stop stop-color="#ffacf6"/><stop offset=".6" stop-color="#bf62ff" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#9833ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".3" y2="1">
+      <stop stop-color="#faf2ff"/><stop offset=".42" stop-color="#c2adff"/>
+      <stop offset=".78" stop-color="#7156ef"/><stop offset="1" stop-color="#c9bdff"/>
+    </linearGradient>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="46" y1="14" x2="75" y2="55">
+      <stop stop-color="#fefeff"/><stop offset=".4" stop-color="#fbfbff"/>
+      <stop offset=".71" stop-color="#ddd6ff"/><stop offset="1" stop-color="#9479ef"/>
+    </linearGradient>
+    <linearGradient id="crease" gradientUnits="userSpaceOnUse" x1="80" y1="41" x2="65" y2="51">
+      <stop stop-color="#f1edff"/><stop offset=".5" stop-color="#b198ff"/>
+      <stop offset="1" stop-color="#5536be"/>
+    </linearGradient>
+    <filter id="shade" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#200762" flood-opacity=".48"/>
+    </filter>
+    <path id="tile" d="M50 2C72 2 82 2 90 10S98 28 98 50 98 82 90 90 72 98 50 98 18 98 10 90 2 72 2 50 2 18 10 10 28 2 50 2Z"/>
+    <g id="fold">
+      <path fill="url(#ribbon)" d="M50 10C57 10 55 36 85 45Q90 46.5 90 50C82 44 73 44 64 50Q55 45 50 36C44 27 44 18 50 10Z"/>
+      <path fill="url(#crease)" d="M58.875 24.125C63 31.75 70 40.5 85 45Q90 46.5 90 50C82 44 73 44 64 50Q70 39 58.875 24.125Z"/>
+      <path fill="white" opacity=".65" d="M50 10C57 10 55 36 85 45Q90 46.5 90 50Q89 47.1 84 46C53 37 56 11 50 10Z"/>
+    </g>
+    <g id="star">
+      <use href="#fold"/><use href="#fold" transform="rotate(90 50 50)"/>
+      <use href="#fold" transform="rotate(180 50 50)"/><use href="#fold" transform="rotate(270 50 50)"/>
+    </g>
+  </defs>
+  <use href="#tile" fill="url(#glass)"/>
+  <use href="#tile" fill="url(#ice)"/>
+  <use href="#tile" fill="url(#violet)" stroke="url(#rim)" stroke-width="1.4"/>
+  <use href="#star" filter="url(#shade)"/>
+</svg>

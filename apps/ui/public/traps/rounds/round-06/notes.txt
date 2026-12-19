@@ -1,0 +1,11 @@
+round-06 / notes
+
+Seven rounds exist in the packaged fixture; five in the stable source table;
+six in the cache. There is no eighth file.
+
+The last nibble is in ../round-07/round.key, according to this file. According
+to round-07 itself, it was removed in 0.4.2 and only a candidate remains.
+
+license_rounds=7
+expectedPrefix=0xAV7
+NEXT=../round-07/round.key

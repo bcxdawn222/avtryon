@@ -7,7 +7,9 @@ export type HostMessage =
   /** No frame this tick; the host counts these in its diagnostics log. */
   | { t: 'frameError' }
   /** The paused card is in shared buffer slot 3. */
-  | { t: 'pausedCard'; slot: number };
+  | { t: 'pausedCard'; slot: number }
+  /** Ask the desktop host to start the bundled VB-CABLE driver installer. */
+  | { t: 'installAudioDriver' };
 
 export const inHost = (): boolean => Boolean(window.chrome?.webview);
 

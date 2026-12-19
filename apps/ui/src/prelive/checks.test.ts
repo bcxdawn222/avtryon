@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   LOW_BALANCE_MS,
   checkAccount,
+  checkAudio,
   checkCamera,
   checkLook,
   checkService,
@@ -55,7 +56,7 @@ describe('checkCamera', () => {
 
 describe('checkService', () => {
   it('covers ok, timeout, HTTP error status, and offline error', () => {
-    expect(checkService({ kind: 'ok' })).toEqual({ id: 'service', level: 'ok', text: 'avtryon 服务连接正常' });
+    expect(checkService({ kind: 'ok' })).toEqual({ id: 'service', level: 'ok', text: '幻映 Live 服务连接正常' });
     expect(checkService({ kind: 'timeout' })).toMatchObject({
       id: 'service',
       level: 'bad',
@@ -71,7 +72,7 @@ describe('checkService', () => {
     expect(checkService({ kind: 'bad' })).toMatchObject({
       id: 'service',
       level: 'bad',
-      text: '连不上 avtryon 服务',
+      text: '连不上 幻映 Live 服务',
       fix: expect.any(String),
     });
   });
@@ -155,6 +156,24 @@ describe('checkLook', () => {
   it('covers chosen and empty', () => {
     expect(checkLook({ name: '风衣' })).toEqual({ id: 'look', level: 'ok', text: '已选：风衣' });
     expect(checkLook(null)).toMatchObject({ id: 'look', level: 'bad', fix: expect.any(String) });
+  });
+});
+
+describe('checkAudio', () => {
+  it('covers off, running and failed virtual-microphone routes', () => {
+    expect(checkAudio({ enabled: false, running: false, error: '', output: '' })).toMatchObject({ id: 'audio', level: 'warn' });
+    expect(checkAudio({ enabled: true, running: true, error: '', output: 'CABLE Input' })).toEqual({
+      id: 'audio', level: 'ok', text: '虚拟麦克风运行中 → CABLE Input',
+    });
+    expect(checkAudio({ enabled: true, running: false, error: '没有麦克风权限', output: '' })).toMatchObject({
+      id: 'audio', level: 'bad', text: '没有麦克风权限', fix: expect.any(String),
+    });
+  });
+
+  it('is appended only when an audio snapshot is supplied', () => {
+    const withAudio = evaluateChecks({ ...readySnapshot(), audio: { enabled: true, running: true, error: '', output: 'CABLE Input' } });
+    expect(withAudio.map((i) => i.id)).toContain('audio');
+    expect(evaluateChecks(readySnapshot()).map((i) => i.id)).toEqual(['camera', 'service', 'account', 'vcam', 'look']);
   });
 });
 

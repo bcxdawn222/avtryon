@@ -2,6 +2,16 @@
 
 export type Garment = { readonly id: string; readonly name: string; readonly url: string };
 
+/** One official catalog character seed; see CHARACTERS in .env.example. */
+export type CharacterSeed = {
+  readonly name: string;
+  readonly prompt: string;
+  readonly url: string;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+};
+
 export type Config = {
   readonly host: string;
   readonly port: number;
@@ -14,6 +24,12 @@ export type Config = {
   readonly adminOrigin: string;
   /** Garments a session may try on; relay refuses any other reference image. */
   readonly garments: readonly Garment[];
+  /** Seed the 37 bundled official presets into catalog_character on first start (PRESET_SEED=0 disables). */
+  readonly seedPresets: boolean;
+  /** Public origin including any reverse-proxy path, e.g. https://host/avtryon; empty uses the request origin. */
+  readonly publicBase: string;
+  /** Official character catalog entries imported once when catalog_character is empty. */
+  readonly characters: readonly CharacterSeed[];
   readonly xmax: {
     readonly apiKey: string;
     readonly apiBase: string;
@@ -41,6 +57,24 @@ function parseGarments(value: string | undefined): Garment[] {
   });
 }
 
+// CHARACTERS=name|https-url|width|height|bytes|prompt, comma-separated. The prompt is the rest of the item (may contain |).
+function parseCharacters(value: string | undefined): CharacterSeed[] {
+  return list(value).map((item, i) => {
+    const parts = item.split('|');
+    const name = (parts[0] ?? '').trim();
+    const url = (parts[1] ?? '').trim();
+    const width = Number((parts[2] ?? '').trim());
+    const height = Number((parts[3] ?? '').trim());
+    const bytes = Number((parts[4] ?? '').trim());
+    const prompt = parts.slice(5).join('|').trim();
+    if (parts.length < 5 || !name || !/^https:\/\/[^\s|]+$/.test(url) ||
+      ![width, height, bytes].every((n) => Number.isSafeInteger(n) && n >= 0)) {
+      throw new Error(`CHARACTERS item ${i + 1} must be name|https-url|width|height|bytes|prompt`);
+    }
+    return { name, prompt, url, width, height, bytes };
+  });
+}
+
 function int(value: string | undefined, fallback: number, name: string): number {
   if (value === undefined || value.trim() === '') return fallback;
   const n = Number(value);
@@ -64,6 +98,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     trustProxy: list(env.TRUST_PROXY),
     adminOrigin: (env.ADMIN_ORIGIN ?? '').replace(/\/+$/, ''),
     garments: parseGarments(env.GARMENTS),
+    characters: parseCharacters(env.CHARACTERS),
+    seedPresets: env.PRESET_SEED !== '0',
+    publicBase: (env.PUBLIC_BASE_URL ?? '').replace(/\/+$/, ''),
     xmax: {
       apiKey: env.XMAX_API_KEY ?? '',
       apiBase: (env.XMAX_API_BASE ?? '').replace(/\/+$/, ''),

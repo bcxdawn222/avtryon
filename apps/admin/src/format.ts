@@ -1,4 +1,6 @@
-import type { AuditAction, GarmentKind, SessionRow } from '../../../services/api/src/admin/contract';
+import type {
+  AuditAction, GarmentKind, OrderStatus, RedeemCodeStatus, SessionRow,
+} from '../../../services/api/src/admin/contract';
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 
@@ -54,6 +56,15 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'garment.create': '上传公共衣服',
   'garment.update': '编辑公共衣服',
   'garment.delete': '删除公共衣服',
+  'character.create': '新增官方角色',
+  'character.update': '编辑官方角色',
+  'character.delete': '删除官方角色',
+  'plan.create': '新增套餐',
+  'plan.update': '编辑套餐',
+  'plan.delete': '删除套餐',
+  'order.confirm': '确认订单收款',
+  'code.create': '生成卡密',
+  'code.void': '作废卡密',
   'upload.remove': '删除用户上传',
 };
 
@@ -74,3 +85,28 @@ export function formatAuditDetail(detail: Readonly<Record<string, string | numbe
     .map(([k, v]) => `${k}: ${String(v)}`);
   return parts.length > 0 ? parts.join('，') : '—';
 }
+
+/** CNY cents to "¥12.34". */
+export function formatPrice(cents: number): string {
+  if (!Number.isFinite(cents)) return '—';
+  return `¥${(cents / 100).toFixed(2)}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
+  pending: '待管理员确认',
+  paid: '已确认收款',
+  cancelled: '已取消',
+};
+
+export const CODE_STATUS_LABELS: Record<RedeemCodeStatus, string> = {
+  unused: '未使用',
+  redeemed: '已兑换',
+  void: '已作废',
+};

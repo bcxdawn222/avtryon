@@ -43,7 +43,7 @@ if (command === 'admin-setup') {
     const { id, inviteCode } = createAccount(db, target, ms, Date.now());
     process.stdout.write(`account ${id} "${target}", ${hours} h. Invite code (shown once): ${inviteCode}\n`);
   } else {
-    topUp(db, Number(target), ms);
+    topUp(db, Number(target), ms, Date.now(), '命令行充值');
     process.stdout.write(`account ${target} +${hours} h\n`);
   }
 }

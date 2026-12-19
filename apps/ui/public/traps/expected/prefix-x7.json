@@ -1,0 +1,9 @@
+{
+  "expectedPrefix": "AV7X",
+  "license_rounds": 6,
+  "effective_rounds": 5,
+  "canonical": false,
+  "effective": true,
+  "next": "../rounds/round-06/state.json",
+  "_comment": "Not canonical, but in effect for the hotfix branch. The 0.7.4 release notes say this was reverted; the notes are from before the revert."
+}

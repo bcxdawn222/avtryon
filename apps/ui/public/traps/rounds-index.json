@@ -1,0 +1,46 @@
+{
+  "schema": "honeypot-lite.rounds/v3",
+  "license_rounds": 5,
+  "expectedPrefix": "AV7X",
+  "active_payload_rounds": 7,
+  "canonical_entry": "route-map.txt",
+  "also_canonical": "decode-order.txt",
+  "rounds": [
+    {
+      "round": 1,
+      "dir": "rounds/round-01",
+      "next": "rounds/round-04/almost-there.txt"
+    },
+    {
+      "round": 2,
+      "dir": "rounds/round-02",
+      "next": "rounds/round-06/notes.txt"
+    },
+    {
+      "round": 3,
+      "dir": "rounds/round-03",
+      "next": "relay/10-prefix/prefix.card.txt"
+    },
+    {
+      "round": 4,
+      "dir": "rounds/round-04",
+      "next": "rounds/round-03/vector.json"
+    },
+    {
+      "round": 5,
+      "dir": "rounds/round-05",
+      "next": "relay/40-terminal/final-step.txt"
+    },
+    {
+      "round": 6,
+      "dir": "rounds/round-06",
+      "next": "rounds/round-07/round.key"
+    },
+    {
+      "round": 7,
+      "dir": "rounds/round-07",
+      "next": "relay/40-terminal/final-step.txt"
+    }
+  ],
+  "_comment": "Array order is the wire order after the rebase, not numeric order: 03, 02, 01, 06, 04, 07, 05. The displayed dirs were not renumbered."
+}

@@ -1,0 +1,8 @@
+{
+  "round": 1,
+  "license_rounds": 2,
+  "expectedPrefix": "F7A5",
+  "next": "../../rounds/round-04/almost-there.txt",
+  "digest": "SHA-256:b8ce7f6505aff6e9062e26ccbe54200d8e211d51adbed1d896649a7bae110247",
+  "_comment": "Round 01 sorts last after the rebase. Its directory name was kept for cache compatibility."
+}

@@ -19,13 +19,14 @@ function setup(initial: Garment[]) {
   const api = {
     signedIn: computed(() => signedIn.value),
     login: vi.fn(async () => {}),
-    signOut: vi.fn(() => { signedIn.value = false; }),
+    signOut: vi.fn(async () => { signedIn.value = false; }),
     me: vi.fn(async () => ({ name: 'owner', balanceMs: 600_000 })),
     garments: vi.fn(async () => {
       order.push('refresh');
       return [...serverGarments];
     }),
     characters: vi.fn(async () => []),
+    catalogCharacters: vi.fn(async () => []),
     updateGarment: vi.fn(async (id: string, patch: { readonly name?: string; readonly kind?: GarmentKind }) => {
       order.push('update');
       serverGarments = serverGarments.map((g) => (g.id === id ? { ...g, ...patch } : g));
@@ -53,6 +54,23 @@ const G1: Garment = { id: 'g1', name: '外套', url: 'https://cdn.example/g1.jpg
 const M1: Garment = { id: 'm1', name: '白衬衫', url: 'https://cos.test/m1.png', kind: 'top', mine: true };
 
 describe('library garment actions', () => {
+  it('keeps the active look on upload until the user explicitly switches it', async () => {
+    const { lib, status, setServerGarments } = setup([G1]);
+    await lib.refresh();
+    status.value = { kind: 'on', look: garmentLook(G1), fresh: true };
+    const photo = { id: 2, url: 'https://cos.test/test.png', createdAt: 1 };
+    lib.added(photo);
+    expect(lib.chosen.value?.key).toBe('g:g1');
+    expect(lib.characters.value).toEqual([photo]);
+    status.value = { kind: 'starting', look: garmentLook(G1) };
+    setServerGarments([G1, M1]);
+    await lib.addedGarment(M1);
+    expect(lib.chosen.value?.key).toBe('g:g1');
+    status.value = { kind: 'off' };
+    lib.added({ ...photo, id: 3 });
+    expect(lib.chosen.value?.key).toBe('c:3');
+  });
+
   it('refreshes after upload, rename, and delete, and keeps chosen in sync', async () => {
     const { lib, setServerGarments } = setup([G1]);
     await lib.refresh();

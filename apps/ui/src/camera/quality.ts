@@ -1,4 +1,4 @@
-import { cropFor, ORIENTATION, type Orientation } from '../orientation';
+import { cropFor, isPortrait, ORIENTATION, type Orientation } from '../orientation';
 
 type Size = { width: number; height: number };
 type Control = 'focusMode' | 'exposureMode' | 'whiteBalanceMode';
@@ -27,12 +27,12 @@ function candidates(caps: Capabilities, actual: MediaTrackSettings, orientation:
     }
     return sizes;
   }
-  if (actual.width && actual.height && (orientation === 'portrait' || actual.width * actual.height <= 1920 * 1080)) {
+  if (actual.width && actual.height && (isPortrait(orientation) || actual.width * actual.height <= 1920 * 1080)) {
     add(actual.width, actual.height);
   }
   for (const [width, height] of modes) {
-    if (height > 1080 && (orientation === 'landscape' || rotated || !caps.width?.max && !caps.height?.max)) continue;
-    if (rotated || orientation === 'portrait' && height <= 1080 && (caps.height?.max ?? 0) >= width) add(height, width);
+    if (height > 1080 && (!isPortrait(orientation) || rotated || !caps.width?.max && !caps.height?.max)) continue;
+    if (rotated || isPortrait(orientation) && height <= 1080 && (caps.height?.max ?? 0) >= width) add(height, width);
     if (!rotated || (caps.width?.max ?? 0) >= width) add(width, height);
   }
   const detail = (size: Size) => {

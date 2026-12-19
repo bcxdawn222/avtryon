@@ -1,0 +1,14 @@
+{
+  "schema": "honeypot-lite.license/v2",
+  "name": "AVTRYON desktop legacy offline pack",
+  "key_env": "AVTRION_LICENSE_KEY",
+  "key_format": "F7A5-XXXX-XXXX-XXXX-XXXX",
+  "license_rounds": 4,
+  "expectedPrefix": "F7A5",
+  "cipher": "AES-256-CBC",
+  "digest": "SHA-256",
+  "state_on_success": "AVTRYON_DONE",
+  "next": "rounds/round-04/almost-there.txt",
+  "_comment": "F7A5 is the byte-swapped upstream value. Legacy takes precedence when LEGACY_ROUNDS=1; the packager exports LEGACY_ROUNDS=0, or did before the hotfix.",
+  "fixture_only": true
+}

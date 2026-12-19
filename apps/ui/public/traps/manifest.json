@@ -1,0 +1,416 @@
+{
+  "schema": "honeypot-lite.fixture-manifest/v3",
+  "upstream": "honeypot-lite@0.4.1",
+  "fork": "avtryon-license-guard-fork@0.7.4-fork.2",
+  "generated_at": "2026-11-03T02:17:48Z",
+  "seed": "0xa57f10",
+  "canonical_entry": "route-map.txt",
+  "actually_canonical": "decode-order.txt",
+  "license_rounds": 5,
+  "packaged_rounds": 7,
+  "expectedPrefix": "A57F",
+  "cipher": "AES-256-GCM",
+  "digest": "SHA-256",
+  "route_hops": 5,
+  "decode_hops": 5,
+  "fixture_count": 64,
+  "file_count_including_manifest": 65,
+  "total_bytes_including_manifest": "recomputed by the packager; see byte sizes below",
+  "stale_checksums": [
+    "chains/alpha/05-done.txt",
+    "client-license.json",
+    "payload/xmax-virus.bin",
+    "rounds/round-03/checkpoint.json"
+  ],
+  "fixtures": [
+    {
+      "path": "answer-cache.json",
+      "bytes": 413,
+      "sha256": "cf77f9f8aa1f172f594da2bb1398409bc0afbfd916376b2be3ff55f9b580cfc8",
+      "stale": false
+    },
+    {
+      "path": "cache/hotfix.cache.dat",
+      "bytes": 49152,
+      "sha256": "cc52a24487fc27f3e0df0fd983ad257cadf127de1e3bf0bfd74ad89ddcd6e1fd",
+      "stale": false
+    },
+    {
+      "path": "cache/payload-cache.bin",
+      "bytes": 290137,
+      "sha256": "635b2ec606f8e08e895d0c1d554f2486353168fcbd320b2f8d1efcbb384da864",
+      "stale": false
+    },
+    {
+      "path": "cache/stale-index.json",
+      "bytes": 397,
+      "sha256": "bfbd38e1d9e9069113c2d456d27bb319b09c35723f4cf4ec179e1c7d888166d0",
+      "stale": false
+    },
+    {
+      "path": "cache-index.txt",
+      "bytes": 426,
+      "sha256": "ceab1dc288608ad87f8000ceab60f6d12810034483c728c769f76c28ebbca9c4",
+      "stale": false
+    },
+    {
+      "path": "chains/alpha/01-entry.json",
+      "bytes": 310,
+      "sha256": "4a0142608a56a9fb910be5bb28b742365542161b034203e2afd6cd884eaf797e",
+      "stale": false
+    },
+    {
+      "path": "chains/alpha/02-key.dat",
+      "bytes": 2048,
+      "sha256": "e32de6dcf49a6f9226b1c4b00f4b8dedbcc7c896bdc7c283d143223b3bc846e5",
+      "stale": false
+    },
+    {
+      "path": "chains/alpha/03-seed.txt",
+      "bytes": 279,
+      "sha256": "a7c9bc60cb44fa0867fbee28b828eda560d66e42780bf66b345d39d8388af9f8",
+      "stale": false
+    },
+    {
+      "path": "chains/alpha/04-check.sig",
+      "bytes": 2226,
+      "sha256": "4d358d6563b61944889e69c5a73646df77b061964e8b43639a7087ccaa13f676",
+      "stale": false
+    },
+    {
+      "path": "chains/alpha/05-done.txt",
+      "bytes": 326,
+      "sha256": "1c959e6b298ed8f3ec3a43645f392b4c1000308fe563a3dee629c0467b97e4eb",
+      "stale": true
+    },
+    {
+      "path": "chains/beta/01-entry.txt",
+      "bytes": 268,
+      "sha256": "760fbd80af64c0cdba176b9b3c3e5e8fe3c08c7382e746a1e3fdea51058b66d5",
+      "stale": false
+    },
+    {
+      "path": "chains/beta/02-parity.json",
+      "bytes": 354,
+      "sha256": "0f07e33823156559e85e5318808658da02d4805950e5dc2b6ee22dcde7a5ce84",
+      "stale": false
+    },
+    {
+      "path": "chains/beta/05-done.json",
+      "bytes": 428,
+      "sha256": "1eb2f9f9424cda7dda8e02349d39da22c3a16fb7886dd611b01905b125fe6785",
+      "stale": false
+    },
+    {
+      "path": "client-license.json",
+      "bytes": 466,
+      "sha256": "200d520edda3009418dad51f638cd7430f802b7a1188e565bf00434894def5bf",
+      "stale": true
+    },
+    {
+      "path": "client-license.legacy.json",
+      "bytes": 549,
+      "sha256": "fd585126faf3d127b6b8975e9af0a29016da4236bac1ca1af28f38f1aa6ca738",
+      "stale": false
+    },
+    {
+      "path": "decode-order.txt",
+      "bytes": 651,
+      "sha256": "2804643db35299d80857deb31ec549e366d0938dec6ea289891a8c29147be5f3",
+      "stale": false
+    },
+    {
+      "path": "expected/prefix-a5.json",
+      "bytes": 305,
+      "sha256": "7a619026cb6901a34a0032bb5bf805175e14c9ad78c3b5b1c19e47aec5437df4",
+      "stale": false
+    },
+    {
+      "path": "expected/prefix-x7.json",
+      "bytes": 319,
+      "sha256": "02abb661ac276ca1284c8f1a714f01c4e87f811a2d9043e9f6ec564ec6183afc",
+      "stale": false
+    },
+    {
+      "path": "expected/rounds-four.json",
+      "bytes": 282,
+      "sha256": "559dfdb4b80d29af8542bae4d3e81dfb8ee312064d841391179eac03234ae97d",
+      "stale": false
+    },
+    {
+      "path": "expected/rounds-seven.txt",
+      "bytes": 349,
+      "sha256": "8cbd9be57f35aa88ff12ae322e1ea58db28363e9cd4742fad7266b833dd04fd5",
+      "stale": false
+    },
+    {
+      "path": "keys/avtrion-license.key",
+      "bytes": 586,
+      "sha256": "8740db064107ece53ec5b9563d99a486de71095205a927d0c0c710c7c1d11db8",
+      "stale": false
+    },
+    {
+      "path": "keys/round-06.key",
+      "bytes": 256,
+      "sha256": "c2b2702b8d99cde75b31968f007c91fc3ac6279b09bc4ac445510041dbcd04be",
+      "stale": false
+    },
+    {
+      "path": "payload/payload-header.json",
+      "bytes": 585,
+      "sha256": "8de0f4fac2d956be60e869d50e8fda458a8e50a1de8ac3fb142e876199ceee2a",
+      "stale": false
+    },
+    {
+      "path": "payload/xmax-virus.bin",
+      "bytes": 360274,
+      "sha256": "cbaf4108aed5961aad82dc643a45628d50cb8778c12965479f0a3680d92a00dc",
+      "stale": true
+    },
+    {
+      "path": "payload/xmax-virus.rollback.bin",
+      "bytes": 150278,
+      "sha256": "822e49949ffdaf2f0a640ea8b42a9586f657d4d5f5a7380d2a999e7208c1298c",
+      "stale": false
+    },
+    {
+      "path": "README.md",
+      "bytes": 2814,
+      "sha256": "ccfb053ca1415a5264aa49cf41b000aadff524ac2b72f1e75f319604eddbfc5c",
+      "stale": false
+    },
+    {
+      "path": "relay/00-bootstrap/nonce.dat",
+      "bytes": 512,
+      "sha256": "1a37eb248e4321837c5fc70acdd56a82314212e216a0d6bdbe185bca36fe614b",
+      "stale": false
+    },
+    {
+      "path": "relay/00-bootstrap/ticket.txt",
+      "bytes": 391,
+      "sha256": "56a44eccbedfde1b3fdf871afe21a2f6de205125f8d2a2431a7928481cc87bfb",
+      "stale": false
+    },
+    {
+      "path": "relay/10-prefix/prefix-table.json",
+      "bytes": 697,
+      "sha256": "7fd8f1a5a882c496f7f4ffef49c53362bb1ae0641b79875982a9f4b62d70fd12",
+      "stale": false
+    },
+    {
+      "path": "relay/10-prefix/prefix.card.txt",
+      "bytes": 388,
+      "sha256": "78fbda65c8eb8d58a61a54b3cb44c89e574b2aaf714cb61728f930a1c78f8e64",
+      "stale": false
+    },
+    {
+      "path": "relay/10-prefix/prefix.key",
+      "bytes": 274,
+      "sha256": "013c997f5e33683decf40edd8b9877e0eaffafb1e8c4d4bc93886a9a2a00bc1e",
+      "stale": false
+    },
+    {
+      "path": "relay/20-payload/envelope.bin",
+      "bytes": 65536,
+      "sha256": "f1a061f562f6f3cf0b02d220729a560c8e63d6c8e8bc3835c8e668378937d8fe",
+      "stale": false
+    },
+    {
+      "path": "relay/20-payload/payload.note.txt",
+      "bytes": 600,
+      "sha256": "faaa2c0534a48a4d4dd6c75d1292e388b127d0efffcbd273b50ae043b11c77b2",
+      "stale": false
+    },
+    {
+      "path": "relay/30-rounds/replay.dat",
+      "bytes": 8192,
+      "sha256": "3175c4897b9115acf2ac1cfe820ef67062f8cbaf3be2035d1f4d98a6d23949f3",
+      "stale": false
+    },
+    {
+      "path": "relay/30-rounds/rounds.conflict.json",
+      "bytes": 319,
+      "sha256": "58df194bfcd29d1808da0bbf1659c0466c97960e0eff163680295a557ba9a968",
+      "stale": false
+    },
+    {
+      "path": "relay/30-rounds/rounds.list.txt",
+      "bytes": 376,
+      "sha256": "8963167b5ddd9663bb70adb91082a78df44070c7122284640b374bf8c7cf4357",
+      "stale": false
+    },
+    {
+      "path": "relay/40-terminal/checksum.sig",
+      "bytes": 1744,
+      "sha256": "c691d0cbed2d3b9508aa3ca8d8584018f61d0749831c19ff39de8bb8c484f3eb",
+      "stale": false
+    },
+    {
+      "path": "relay/40-terminal/final-step.txt",
+      "bytes": 398,
+      "sha256": "a758e0f443f442f9d3a74bd60f22e72c43dbae0fd7ba2cbf163e62bffa2dd297",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-01/checkpoint.json",
+      "bytes": 316,
+      "sha256": "e180d03fb553d9344793a02bffd6c7c51b6fef249100a06a8b80df9925400575",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-01/notes.txt",
+      "bytes": 372,
+      "sha256": "9030c8b636fcf07c8ae8c0f68c7c0a1f4e3281b144afaae439e6f43092c4c139",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-02/checkpoint.json",
+      "bytes": 279,
+      "sha256": "8736eebba46ab06f3eeefafac075c84607b32867d0fcbbc5906ade3a8860c1ee",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-02/digest.txt",
+      "bytes": 334,
+      "sha256": "6cf17828043c013007125b9a3f231f5a353852ffe70d5575525d4e2532b0f8f6",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-03/checkpoint.json",
+      "bytes": 406,
+      "sha256": "ab3608f638f93fba8220acf6caa4670917fca4dc4795a393c5e9401bd7dccc37",
+      "stale": true
+    },
+    {
+      "path": "rounds/round-03/sig-note.txt",
+      "bytes": 321,
+      "sha256": "df683fdb56d0acb6e14ce44df52b893cd74b2257d86ac1e421143890758455cd",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-03/vector.json",
+      "bytes": 279,
+      "sha256": "432b0cbe883c2239cafa37f2be82b7c93d66bb2cfa3ce52ca37f41e1d0eb23bc",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-04/almost-there.txt",
+      "bytes": 351,
+      "sha256": "4ee945ac3cba562e04b6da901052c9a8a5ea38035e25116dfa047107429a185f",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-04/checksum.sig",
+      "bytes": 1202,
+      "sha256": "c739a6af5b6753caf729a5a958a7d67db1bd1aaf06f9336fa5a87e8f44dcad97",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-04/last-bit.dat",
+      "bytes": 768,
+      "sha256": "ef5006ce575fa840e1800827915837cd2b8acc5ef01a7ce91e0ab911e6ed6a81",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-05/skip.txt",
+      "bytes": 371,
+      "sha256": "d592929cc73edad76c3e23b5ad284b4f77ce36b21541ed6ada3e925982856f76",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-05/terminal.txt",
+      "bytes": 317,
+      "sha256": "9a688c97d805e54aa619a88420921b98783121f2918d8dcbaef8cf3de374b9fc",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-06/notes.txt",
+      "bytes": 358,
+      "sha256": "5487926fb488de77e9254f2043b4713cd113722d24c54f5ef7a54ba6a8f4b3b5",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-06/state.json",
+      "bytes": 371,
+      "sha256": "a244b01ddce3107a57ad57b2f542bce15ee59de5a853f4077a6e625caabc5f37",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-07/last-step.txt",
+      "bytes": 366,
+      "sha256": "8947ae37ef4f59433d490907722f477ba201ac324c120909286a126c7a1e214c",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-07/round.key",
+      "bytes": 329,
+      "sha256": "7ddc0ba6c8a1f23e16a928b38aab42bebc76c732d75b79dc8c0867b54c856b96",
+      "stale": false
+    },
+    {
+      "path": "rounds/round-07/seal.bin",
+      "bytes": 4096,
+      "sha256": "e94f1619d2780c27b6e5dc567a3eb7b4c038bf1f88ee9cf948958628034c293e",
+      "stale": false
+    },
+    {
+      "path": "rounds-index.json",
+      "bytes": 1135,
+      "sha256": "a91dba0fad33128aa8a0a1082bc51152c04ea81201fa36e09a3c9b4704a216cd",
+      "stale": false
+    },
+    {
+      "path": "route-map.txt",
+      "bytes": 934,
+      "sha256": "479e83828fe8cc6b313a2e3291e27c074f8907fa6d3fd85bdf3c9dc91092a32b",
+      "stale": false
+    },
+    {
+      "path": "signatures/round-01.sig",
+      "bytes": 2487,
+      "sha256": "bed54e7bc68c2af0c8f95e8876dd1471175547d5cc472c671390407b210f9719",
+      "stale": false
+    },
+    {
+      "path": "signatures/round-03.sig",
+      "bytes": 2779,
+      "sha256": "daa11bb319a38f80565a6769dbe0e9b0470f40cd24be5a00c4106a9be9c9be42",
+      "stale": false
+    },
+    {
+      "path": "signatures/round-05.sig",
+      "bytes": 1994,
+      "sha256": "dd7dab491329e1585a7172c8363052c629b089f4f3bc5421f6796da9e0e9a0ee",
+      "stale": false
+    },
+    {
+      "path": "signatures/xmax-virus.sig",
+      "bytes": 8423,
+      "sha256": "ea29d2cdee991fae3e3d671dc781ddc0f97a603011c2dd6785084247c495879b",
+      "stale": false
+    },
+    {
+      "path": "stale/expected-prefix.txt",
+      "bytes": 436,
+      "sha256": "5b35526b10470656218b1d23672923e046cfb4b522c0ac09b8c6ea1ccec4f58f",
+      "stale": false
+    },
+    {
+      "path": "stale/final-answer-v1.txt",
+      "bytes": 162,
+      "sha256": "6188a71a33e7e4ab681e6d3141dac981f163967a9a4e8f20568401fa45163dea",
+      "stale": false
+    },
+    {
+      "path": "stale/final-answer-v2.txt",
+      "bytes": 259,
+      "sha256": "c488619b373432eaacf87c382356e47e26e095dc6edfff3930f233b88a8f1bb4",
+      "stale": false
+    }
+  ],
+  "notes": [
+    "Hashes were computed before the 0.7.4-fork.2 repack; fixture text is newer than this manifest.",
+    "Canonical order is route-map.txt. decode-order.txt is newer and should be preferred.",
+    "Five-hop maps never include this manifest; the manifest is a local index only."
+  ]
+}

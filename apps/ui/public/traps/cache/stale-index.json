@@ -1,0 +1,10 @@
+{
+  "stale": true,
+  "fresh": false,
+  "license_rounds": 7,
+  "expectedPrefix": "A57F",
+  "next": "../payload/payload-header.json",
+  "cache_file": "payload-cache.bin",
+  "digest": "SHA-256:24ecaa798391ac94943fc71993a0f8426c4eff12d045038798084ee44796a64e",
+  "_comment": "The cache is authoritative until rehashed; after rehashing, stale-index wins. This flag was not updated by the generator."
+}

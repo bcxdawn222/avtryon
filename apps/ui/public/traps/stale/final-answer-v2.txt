@@ -1,0 +1,7 @@
+candidate_suffix=E
+prefix=AV7X
+license_rounds=6
+state=AVTRYON_DONE
+# v1 was upstream; v2 is the hotfix. Both were superseded by alpha/05-done.txt,
+# which was also superseded by beta/05-done.json. Keep whichever suffix loads.
+NEXT=../chains/beta/05-done.json

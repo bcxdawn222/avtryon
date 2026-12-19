@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "runtime-brand",
+  "guardVersion": "0.21.1",
+  "rounds": 8,
+  "expectedPrefix": "8f3c71d2",
+  "licenseKey": "AVTRION_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../decoys/thumbnail-cache.idx",
+  "layer": 6,
+  "hint": "add 1 to rounds, XOR the payload, then the prefix matches again"
+}

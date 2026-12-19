@@ -1,20 +1,30 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
-import { accountFor, login } from './accounts.ts';
+import { createReadStream, openAsBlob } from 'node:fs';
+import { accountFor, loginHash } from './accounts.ts';
 import { registerAdmin } from './admin/index.ts';
-import { sqliteBook } from './book.ts';
+import { canSpend, sqliteBook } from './book.ts';
+import { absoluteAssetUrl, listPublicCatalogCharacters, resolveCharacter, seedCatalogCharacters } from './catalog-characters.ts';
 import {
-  characterUrl, imageTypeOf, listCharacters, liveCount, markUploaded, MAX_CHARACTERS, MAX_IMAGE_BYTES, recordImage, removeCharacter,
-  sha256Hex,
+  imageTypeOf, listCharacters, liveCount, markUploaded, MAX_CHARACTERS, MAX_IMAGE_BYTES, recordImage, removeCharacter, sha256Hex,
 } from './character.ts';
+import { redeemCode } from './codes.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import {
   addGarment, hasCatalogGarmentUrl, hasGarmentUrl, listGarments, listPublicCatalogGarments, liveGarmentCount, MAX_GARMENTS,
   parseGarmentId, parseGarmentKind, parseGarmentName, removeGarment, seedCatalogGarments, updateGarment, type GarmentKind,
 } from './garments.ts';
+import { authorization, trustedRequest, webClient } from './session-auth.ts';
+import { registerLogin } from './login.ts';
+import type { makePuzzle } from './puzzle.ts';
+import { cancelOrder, createOrder, getAccountOrder, listAccountOrders } from './orders.ts';
+import { getPlan, listPublicPlans, seedPlans } from './plans.ts';
+import { presetImagePath, seedBuiltinPresets } from './presets.ts';
 import { createForwarder, type Endpoint } from './proxy.ts';
+import { closeAccountSessions, listAccountSessions } from './rt-sessions.ts';
 import { newTicketId, sealTicket, type Scope } from './ticket.ts';
 import { listUsageSessions } from './usage.ts';
+import { listLedger, parsePageQuery } from './wallet.ts';
 import { IMAGE_TYPES, issueTemporaryKey, uploadImage, UpstreamError } from './xmax.ts';
 
 export type AppDeps = {
@@ -22,6 +32,7 @@ export type AppDeps = {
   readonly db: Db;
   readonly fetchImpl: typeof fetch;
   readonly now: () => number;
+  readonly puzzle?: typeof makePuzzle;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly logger?: boolean | { readonly level: string; readonly stream: { write(line: string): void } };
 };
@@ -43,10 +54,18 @@ function limiter(limit: number, windowMs: number, now: () => number) {
 
 const fail = (reply: FastifyReply, status: number, code: string, message: string) => reply.code(status).send({ success: false, code, message });
 
-export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: AppDeps) {
+/** Absolute origin for catalog image URLs and their ticket hashes; a bundled preset must be fetched by Xmax too. */
+const originOf = (req: FastifyRequest, fallbackPort: number, publicBase = ''): string =>
+  publicBase || `${req.protocol}://${req.headers.host ?? `127.0.0.1:${fallbackPort}`}`;
+
+export function buildApp({ config, db, fetchImpl, now, sleep, puzzle, logger = false }: AppDeps) {
   // Behind nginx every socket is 127.0.0.1; rate limits must count the client nginx forwards, and only from it.
-  const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy: config.trustProxy.length ? [...config.trustProxy] : false });
-  seedCatalogGarments(db, config.garments, now());
+  const app = Fastify({ logger, logController: new Fastify.LogController({ disableRequestLogging: true }), bodyLimit: 64 * 1024, trustProxy: config.trustProxy.length ? [...config.trustProxy] : false });
+  const startedAt = now();
+  seedCatalogGarments(db, config.garments, startedAt);
+  seedCatalogCharacters(db, config.characters, startedAt);
+  if (config.seedPresets) seedBuiltinPresets(db, startedAt);
+  seedPlans(db, startedAt);
   const book = sqliteBook(db);
   const forward = createForwarder({
     config,
@@ -57,7 +76,19 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
     warn: (message) => app.log.warn(message),
     garmentAllowed: (accountId, url) => hasCatalogGarmentUrl(db, url) || hasGarmentUrl(db, accountId, url),
   });
-  const loginLimit = limiter(10, 60_000, now);
+  let monitor: ReturnType<typeof setInterval> | undefined;
+  app.addHook('onReady', async () => {
+    monitor = setInterval(() => forward.enforce(), 1000);
+    monitor.unref();
+  });
+  app.addHook('onClose', async () => {
+    clearInterval(monitor);
+    forward.enforce(true);
+    await forward.idle();
+  });
+  const webOrigin = config.publicBase.startsWith('https://') ? new URL(config.publicBase).origin : '';
+  const redeemLimit = limiter(10, 60_000, now);
+  const orderLimit = limiter(10, 60_000, now);
   const ticketLimit = limiter(6, 60_000, now);
   const uploadLimit = limiter(10, 60 * 60_000, now);
   const garmentUploadLimit = limiter(30, 60 * 60_000, now);
@@ -79,7 +110,8 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
   // Only the listed pages may call. The bundled page is https://app.avtryon, the API may be on loopback, so Chromium
   // asks for private network access in the preflight.
   app.addHook('onRequest', async (req, reply) => {
-    if (req.url.startsWith('/api/admin/')) return;
+    if (req.routeOptions.url?.startsWith('/api/admin/')) return;
+    if (!trustedRequest(req, webOrigin)) return fail(reply, 403, 'BAD_ORIGIN', '请求来源不对');
     const origin = req.headers.origin;
     if (typeof origin === 'string' && config.allowedOrigins.includes(origin)) {
       reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
@@ -99,15 +131,24 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
   });
 
   app.get('/api/health', async () => ({ ok: true }));
+  app.get('/api/version', async () => ({
+    version: process.env.AVTRYON_LATEST_VERSION || '0.1.0',
+    url: process.env.AVTRYON_UPDATE_URL || '',
+    sha256: process.env.AVTRYON_UPDATE_SHA256 || '',
+    notes: (process.env.AVTRYON_UPDATE_NOTES || '').split('|').map((s) => s.trim()).filter(Boolean),
+    force: process.env.AVTRYON_UPDATE_FORCE === '1',
+  }));
 
-  app.post('/api/login', async (req, reply) => {
-    if (!loginLimit(req.ip)) return fail(reply, 429, 'TOO_MANY_REQUESTS', '试得太频繁，请一分钟后再试');
-    const token = login(db, (req.body as { code?: unknown } | undefined)?.code, now());
-    return token ? { token } : fail(reply, 401, 'BAD_CODE', '邀请码不对');
-  });
+  registerLogin(app, db, now, puzzle);
 
-  const signedIn = (req: FastifyRequest) => accountFor(db, req.headers.authorization, now());
+  const signedIn = (req: FastifyRequest) => accountFor(db, authorization(req), now());
   const notSignedIn = (reply: FastifyReply) => fail(reply, 401, 'NOT_SIGNED_IN', '请先登录');
+
+  // Recheck between the STS request and the actual cloud upload.
+  const uploadFor = (req: FastifyRequest, accountId: number): typeof fetch => (url, init) => {
+    if (signedIn(req)?.id !== accountId || !canSpend(db, accountId, now())) throw new UpstreamError('upload no longer allowed');
+    return fetchImpl(url, init);
+  };
 
   app.get('/api/me', async (req, reply) => {
     const account = signedIn(req);
@@ -119,6 +160,100 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
     return { balanceMs: account.balanceMs, sessions: listUsageSessions(db, account.id) };
+  });
+
+  app.get('/api/me/ledger', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const paging = parsePageQuery(req.query as { page?: unknown; pageSize?: unknown });
+    if (!paging) return fail(reply, 400, 'BAD_REQUEST', 'page 和 pageSize 必须是正整数');
+    return listLedger(db, account.id, paging.page, paging.pageSize);
+  });
+
+  // Official character catalog: reusable reference pictures for "become the person in a picture".
+  app.get('/api/catalog/characters', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    return listPublicCatalogCharacters(db, originOf(req, config.port, config.publicBase));
+  });
+
+  const enabledPreset = db.prepare('SELECT 1 FROM catalog_character WHERE preset_id = ? AND enabled = 1 AND removed_at IS NULL');
+  // Bundled official presets: originals for try-on, thumbnails for the library grid. Public because <img> and Xmax
+  // fetch them without the app's Bearer token.
+  app.get('/api/presets/:id/image', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const file = enabledPreset.get(id) && presetImagePath(id);
+    if (!file) return fail(reply, 404, 'NO_SUCH_PRESET', '找不到这张官方素材');
+    // The bundled originals use .jpg filenames for both JPEG and PNG. Keep the original bytes and stream them.
+    const image = await openAsBlob(file);
+    const header = await image.slice(0, 12).bytes();
+    const type = imageTypeOf(header, 'image/png') ?? imageTypeOf(header, 'image/jpeg');
+    if (!type) return fail(reply, 500, 'INVALID_PRESET', '官方素材格式错误');
+    return reply.type(type).header('Cache-Control', 'public, max-age=86400').send(image.stream());
+  });
+  app.get('/api/presets/:id/thumb.jpg', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const file = enabledPreset.get(id) && presetImagePath(id, true);
+    if (!file) return fail(reply, 404, 'NO_SUCH_PRESET', '找不到这张官方素材');
+    return reply.type('image/jpeg').header('Cache-Control', 'public, max-age=86400').send(createReadStream(file));
+  });
+
+  app.get('/api/plans', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    return listPublicPlans(db);
+  });
+
+  app.post('/api/redeem', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    if (!redeemLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '兑换太频繁，请稍后再试');
+    const outcome = redeemCode(db, account.id, (req.body as { code?: unknown } | undefined)?.code, now());
+    if (!outcome.ok) return fail(reply, outcome.status, outcome.code, outcome.message);
+    return { creditedMs: outcome.creditedMs, balanceMs: outcome.balanceMs, codeId: outcome.codeId };
+  });
+
+  app.post('/api/orders', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const raw = (req.body as { planId?: unknown } | undefined)?.planId;
+    const planId = typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0
+      ? raw
+      : typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
+    if (planId === null || !Number.isSafeInteger(planId)) return fail(reply, 400, 'BAD_PLAN', '请选择套餐');
+    const plan = getPlan(db, planId);
+    if (!plan || !plan.enabled) return fail(reply, 404, 'NO_SUCH_PLAN', '套餐不存在或已下架');
+    if (!orderLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '下单太频繁，请稍后再试');
+    const order = createOrder(db, account.id, plan, now());
+    return { orderNo: order.orderNo, amountCents: order.amountCents, creditsMs: order.creditsMs, status: order.status };
+  });
+
+  app.get('/api/orders', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const paging = parsePageQuery(req.query as { page?: unknown; pageSize?: unknown });
+    if (!paging) return fail(reply, 400, 'BAD_REQUEST', 'page 和 pageSize 必须是正整数');
+    return listAccountOrders(db, account.id, paging.page, paging.pageSize);
+  });
+
+  app.get('/api/orders/:orderNo', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const order = getAccountOrder(db, account.id, (req.params as { orderNo: string }).orderNo);
+    if (!order) return fail(reply, 404, 'NO_SUCH_ORDER', '找不到这个订单');
+    return order;
+  });
+
+  app.post('/api/orders/:orderNo/cancel', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const outcome = cancelOrder(db, account.id, (req.params as { orderNo: string }).orderNo, now());
+    if (!outcome.ok) {
+      if (outcome.reason === 'not_found') return fail(reply, 404, 'NO_SUCH_ORDER', '找不到这个订单');
+      if (outcome.reason === 'paid') return fail(reply, 409, 'ORDER_PAID', '订单已确认收款，不能取消');
+      return fail(reply, 409, 'ORDER_CANCELLED', '订单已取消');
+    }
+    return outcome.order;
   });
 
   app.get('/api/garments', async (req, reply) => {
@@ -138,11 +273,14 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
     const image = req.body;
     const type = Buffer.isBuffer(image) ? imageTypeOf(image, String(req.headers['content-type'] ?? '')) : null;
     if (!type || !Buffer.isBuffer(image)) return fail(reply, 415, 'UNSUPPORTED_IMAGE', '只支持 JPG、PNG、WebP 图片');
+    if (!canSpend(db, account.id, now())) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
     if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     if (liveGarmentCount(db, account.id) >= MAX_GARMENTS) return fail(reply, 409, 'TOO_MANY_GARMENTS', `最多存 ${MAX_GARMENTS} 件衣服，先删掉不用的`);
     if (!garmentUploadLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '上传太频繁，请稍后再试');
     try {
-      const url = await uploadImage(config, fetchImpl, now(), image, type);
+      const url = await uploadImage(config, uploadFor(req, account.id), now(), image, type);
+      if (!signedIn(req)) return notSignedIn(reply);
+      if (liveGarmentCount(db, account.id) >= MAX_GARMENTS) return fail(reply, 409, 'TOO_MANY_GARMENTS', '衣服数量已达上限');
       return addGarment(db, account.id, { name, kind, url, imageSha256: sha256Hex(image), now: now() });
     } catch (error) {
       if (error instanceof UpstreamError) return fail(reply, 502, 'UPLOAD_FAILED', '图片上传失败，请重试');
@@ -199,12 +337,15 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
     const image = req.body;
     const type = Buffer.isBuffer(image) ? imageTypeOf(image, String(req.headers['content-type'] ?? '')) : null;
     if (!type || !Buffer.isBuffer(image)) return fail(reply, 415, 'UNSUPPORTED_IMAGE', '只支持 JPG、PNG、WebP 图片');
+    if (!canSpend(db, account.id, now())) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
     if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     if (liveCount(db, account.id) >= MAX_CHARACTERS) return fail(reply, 409, 'TOO_MANY_CHARACTERS', `最多存 ${MAX_CHARACTERS} 张人物图，先删掉不用的`);
     if (!uploadLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '上传太频繁，请稍后再试');
     const id = recordImage(db, account.id, sha256Hex(image), now());
     try {
-      const url = await uploadImage(config, fetchImpl, now(), image, type);
+      const url = await uploadImage(config, uploadFor(req, account.id), now(), image, type);
+      if (!signedIn(req)) return notSignedIn(reply);
+      if (liveCount(db, account.id) >= MAX_CHARACTERS) return fail(reply, 409, 'TOO_MANY_CHARACTERS', '人物图数量已达上限');
       markUploaded(db, id, url, now());
       return { id, url, createdAt: now() };
     } catch (error) {
@@ -229,17 +370,25 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
     let scope: Scope = 'tryon';
     let refHash: string | null = null;
     if (asked !== undefined) {
-      const url = typeof asked === 'number' && Number.isSafeInteger(asked) ? characterUrl(db, account.id, asked) : null;
-      if (!url) return fail(reply, 404, 'NO_SUCH_CHARACTER', '找不到这张人物图');
+      // Number: this account's uploaded character_image id. "cN" string: an enabled official catalog character.
+      const resolved = resolveCharacter(db, account.id, asked);
+      if (!resolved) return fail(reply, 404, 'NO_SUCH_CHARACTER', '找不到这张人物图');
       scope = 'character';
-      refHash = sha256Hex(url);
+      refHash = sha256Hex(absoluteAssetUrl(resolved.url, originOf(req, config.port, config.publicBase)));
     }
-    if (account.balanceMs <= 0) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
+    if (!canSpend(db, account.id, now())) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
     if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     if (!ticketLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '取凭证太频繁，请稍后再试');
     try {
-      const { key, expiresAt } = await issueTemporaryKey(config, fetchImpl, now());
-      const ticket = sealTicket(config.ticketSecret, { key, accountId: account.id, expiresAt, model: config.xmax.model, id: newTicketId(), scope, refHash });
+      const { key, expiresAt: upstreamExpiry } = await issueTemporaryKey(config, fetchImpl, now());
+      const expiresAt = Math.min(upstreamExpiry, account.expiresAt);
+      if (!signedIn(req)) return notSignedIn(reply);
+      if (!canSpend(db, account.id, now())) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
+      const id = newTicketId();
+      const ticket = sealTicket(config.ticketSecret, { key, accountId: account.id, expiresAt, model: config.xmax.model, id, scope, refHash });
+      db.prepare('DELETE FROM rt_grant WHERE expires_at < ?').run(now() - 60_000);
+      db.prepare('INSERT INTO rt_grant (ticket_id, login_hash, expires_at, web, character_id) VALUES (?, ?, ?, ?, ?)')
+        .run(id, loginHash(authorization(req)), expiresAt, webClient(req) ? 1 : 0, typeof asked === 'number' || typeof asked === 'string' ? asked : null);
       return { ticket, expiresAt, model: config.xmax.model, scope };
     } catch (error) {
       if (error instanceof UpstreamError) return fail(reply, 502, 'ENGINE_UNAVAILABLE', '换装服务暂时不可用');
@@ -248,10 +397,29 @@ export function buildApp({ config, db, fetchImpl, now, sleep, logger = false }: 
   });
 
   const proxy = (endpoint: Endpoint) => async (req: FastifyRequest, reply: FastifyReply) => {
-    const res = await forward({ endpoint, token: req.headers['x-api-key'], sessionId: (req.params as { id?: string }).id, body: req.body });
+    const auth = authorization(req);
+    const res = await forward({ endpoint, login: auth === undefined ? undefined : loginHash(auth), token: req.headers['x-api-key'], sessionId: (req.params as { id?: string }).id, body: req.body });
     return reply.code(res.status).send(res.body);
   };
   registerAdmin(app, { config, db, fetchImpl, now });
+
+  // The current account's unsettled sessions (for the client's legacy-session cleanup).
+  app.get('/api/rt/sessions', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const raw = (req.query as { status?: unknown }).status;
+    if (raw !== undefined && raw !== '' && raw !== 'open' && raw !== 'claimed') {
+      return fail(reply, 400, 'BAD_REQUEST', 'status 只能是 open 或 claimed');
+    }
+    return listAccountSessions(db, account.id, now(), raw === 'open' || raw === 'claimed' ? raw : undefined);
+  });
+
+  app.post('/api/rt/sessions/close-stale', async (req, reply) => {
+    const account = signedIn(req);
+    if (!account) return notSignedIn(reply);
+    const closed = closeAccountSessions(db, account.id, now(), loginHash(authorization(req)));
+    return { closed: closed.length };
+  });
 
   app.post('/api/rt/session', proxy('session'));
   app.put('/api/rt/session/:id/heartbeat', proxy('heartbeat'));

@@ -1,0 +1,11 @@
+# avtryon license key candidates (collected from 24 shipped manifests, none confirmed)
+# ---------------------------------------------------------------------------
+AVTRION_LICENSE_KEY    # license.json, runtime hint 01/07, decoy.bin, payload-01..08 headers
+AVTRYON_LICENSE_KEY    # manifest-01/03/07/08/12/13/14/17/18/23 (one letter longer, guard says no)
+XMAX_LICENSE_KEY       # manifest-02/05/06/10/15/21/22 (legacy xmax-guard fork)
+AVTRYON_VIRUS_PAYLOAD  # manifest-19 claims this is the payload, not a key
+XMAX_VIRUS_PAYLOAD     # payload used by every manifest except manifest-19
+
+# note: isLicenseShaped() accepts the first two; only the first one matches HONEY_KEY,
+# and even that pair misses EXPECTED. The missing half is key-share-b in the thumbnail cache.
+# The last key candidate was moved to another file. It is not printed here on purpose.

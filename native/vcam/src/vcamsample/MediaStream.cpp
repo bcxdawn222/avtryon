@@ -1,7 +1,7 @@
 // Based on VCamSample MediaStream.cpp (MIT).
-// avtryon changes: NV12 1280x720 or 720x1280 @30 (the ring's current orientation offered first), frames from the frame
-// ring through RingFeed (paced, never generated here),
-// CPU sample buffers, and SetStreamState compares the state instead of assigning it.
+// avtryon changes: NV12 at 30 fps in every supported size (the ring's current active size offered first), frames from
+// the frame ring through RingFeed (paced, never generated here), CPU sample buffers, and SetStreamState compares the
+// state instead of assigning it.
 #include "pch.h"
 #include "Undocumented.h"
 #include "Tools.h"
@@ -25,8 +25,8 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 
 	RETURN_IF_FAILED(MFCreateEventQueue(&_queue));
 
-	// Landscape and portrait NV12, never converted or scaled here. The orientation the host writes now goes first, so an
-	// app left on its default gets a picture; a stream on the other one gets black (RingFeed::Frame).
+	// Every supported NV12 size, never converted or scaled here. The size the host writes now goes first, so an app
+	// left on its default gets the current output; a stream on another size gets black (RingFeed::Frame).
 	auto make = [](uint32_t width, uint32_t height, wil::com_ptr_nothrow<IMFMediaType>& type) -> HRESULT {
 		RETURN_IF_FAILED(MFCreateMediaType(&type));
 		type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
@@ -40,23 +40,30 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 		MFSetAttributeSize(type.get(), MF_MT_FRAME_SIZE, width, height);
 		type->SetUINT32(MF_MT_DEFAULT_STRIDE, width);
 		MFSetAttributeRatio(type.get(), MF_MT_FRAME_RATE, 30, 1);
-		type->SetUINT32(MF_MT_AVG_BITRATE, kFrameBytes * 8 * 30);
+		type->SetUINT32(MF_MT_AVG_BITRATE, FrameBytesOf(width, height) * 8 * 30);
 		MFSetAttributeRatio(type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
 		return S_OK;
 	};
-	wil::com_ptr_nothrow<IMFMediaType> landscape, portrait;
-	RETURN_IF_FAILED(make(kWidth, kHeight, landscape));
-	RETURN_IF_FAILED(make(kHeight, kWidth, portrait));
-	const bool portraitFirst = _feed.RingWidth() == kHeight;
-	IMFMediaType* types[] = { portraitFirst ? portrait.get() : landscape.get(), portraitFirst ? landscape.get() : portrait.get() };
-	RETURN_IF_FAILED_MSG(MFCreateStreamDescriptor(_index, 2, types, &_descriptor), "MFCreateStreamDescriptor failed");
+	const Size active = _feed.RingSize();
+	std::vector<Size> order;
+	order.push_back(active);
+	for (const Size& size : kSupportedSizes)
+		if (size.width != active.width || size.height != active.height) order.push_back(size);
+	std::vector<wil::com_ptr_nothrow<IMFMediaType>> mediaTypes(order.size());
+	std::vector<IMFMediaType*> types(order.size());
+	for (size_t i = 0; i < order.size(); ++i)
+	{
+		RETURN_IF_FAILED(make(order[i].width, order[i].height, mediaTypes[i]));
+		types[i] = mediaTypes[i].get();
+	}
+	RETURN_IF_FAILED_MSG(MFCreateStreamDescriptor(_index, static_cast<DWORD>(types.size()), types.data(), &_descriptor), "MFCreateStreamDescriptor failed");
 
 	wil::com_ptr_nothrow<IMFMediaTypeHandler> handler;
 	RETURN_IF_FAILED(_descriptor->GetMediaTypeHandler(&handler));
 	TraceMFAttributes(handler.get(), L"MediaTypeHandler");
 	RETURN_IF_FAILED(handler->SetCurrentMediaType(types[0]));
-	_width = portraitFirst ? kHeight : kWidth;
-	_height = portraitFirst ? kWidth : kHeight;
+	_width = order[0].width;
+	_height = order[0].height;
 	return S_OK;
 }
 
@@ -69,11 +76,10 @@ HRESULT MediaStream::Start(IMFMediaType* type)
 		RETURN_IF_FAILED(type->GetGUID(MF_MT_SUBTYPE, &_format));
 		WINTRACE(L"MediaStream::Start format: %s", GUID_ToStringW(_format).c_str());
 		UINT32 width = 0, height = 0;
-		if (SUCCEEDED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height)) && SizeOk(width, height))
-		{
-			_width = width;
-			_height = height;
-		}
+		RETURN_HR_IF(MF_E_INVALIDTYPE, _format != MFVideoFormat_NV12 || FAILED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height)) ||
+			!SizeOk(width, height));
+		_width = width;
+		_height = height;
 	}
 
 	_feed.Restart();
@@ -193,6 +199,7 @@ STDMETHODIMP MediaStream::GetStreamDescriptor(IMFStreamDescriptor** ppStreamDesc
 // Copy one NV12 frame into the sample's buffer, row by row when the buffer pitch is wider than the frame.
 static HRESULT CopyNv12(IMFSample* sample, const uint8_t* nv12, uint32_t width, uint32_t height)
 {
+	const uint32_t frameBytes = width * height * 3 / 2;
 	wil::com_ptr_nothrow<IMFMediaBuffer> buffer;
 	RETURN_IF_FAILED(sample->GetBufferByIndex(0, &buffer));
 	if (auto buffer2d = buffer.try_query<IMF2DBuffer2>())
@@ -204,20 +211,20 @@ static HRESULT CopyNv12(IMFSample* sample, const uint8_t* nv12, uint32_t width, 
 		RETURN_IF_FAILED(buffer2d->Lock2DSize(MF2DBuffer_LockFlags_Write, &scan0, &pitch, &start, &length));
 		const uint32_t rows = height * 3 / 2;
 		if (pitch == static_cast<LONG>(width))
-			std::memcpy(scan0, nv12, kFrameBytes);
+			std::memcpy(scan0, nv12, frameBytes);
 		else
 			for (uint32_t row = 0; row < rows; row++)
 				std::memcpy(scan0 + static_cast<ptrdiff_t>(row) * pitch, nv12 + static_cast<size_t>(row) * width, width);
 		RETURN_IF_FAILED(buffer2d->Unlock2D());
-		return buffer->SetCurrentLength(length);
+		return buffer->SetCurrentLength(frameBytes);
 	}
 	BYTE* data = nullptr;
 	DWORD capacity = 0;
 	RETURN_IF_FAILED(buffer->Lock(&data, &capacity, nullptr));
-	if (capacity >= kFrameBytes) std::memcpy(data, nv12, kFrameBytes);
+	if (capacity >= frameBytes) std::memcpy(data, nv12, frameBytes);
 	RETURN_IF_FAILED(buffer->Unlock());
-	RETURN_HR_IF(E_UNEXPECTED, capacity < kFrameBytes);
-	return buffer->SetCurrentLength(kFrameBytes);
+	RETURN_HR_IF(E_UNEXPECTED, capacity < frameBytes);
+	return buffer->SetCurrentLength(frameBytes);
 }
 
 STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
@@ -236,7 +243,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
 	RETURN_IF_FAILED(_allocator->AllocateSample(&sample));
 	RETURN_IF_FAILED(sample->SetSampleTime(time));
 	RETURN_IF_FAILED(sample->SetSampleDuration(RingFeed::kFrame100ns));
-	RETURN_IF_FAILED(CopyNv12(sample.get(), _feed.Frame(_width), _width, _height));
+	RETURN_IF_FAILED(CopyNv12(sample.get(), _feed.Frame(_width, _height), _width, _height));
 	if (pToken)
 	{
 		RETURN_IF_FAILED(sample->SetUnknown(MFSampleExtension_Token, pToken));

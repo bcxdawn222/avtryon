@@ -88,6 +88,129 @@ export type CatalogGarment = {
 };
 export type UpdateGarmentRequest = { readonly name?: string; readonly kind?: GarmentKind; readonly sort?: number; readonly enabled?: boolean };
 
+// ---- catalog characters -----------------------------------------------------------------------------------------
+
+export type CatalogCharacter = {
+  readonly id: number;
+  readonly name: string;
+  readonly prompt: string;
+  readonly url: string;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+  readonly sort: number;
+  readonly enabled: boolean;
+  readonly createdAt: number;
+};
+export type CreateCharacterRequest = {
+  readonly name: string;
+  readonly prompt?: string;
+  readonly url: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly bytes?: number;
+  readonly sort?: number;
+  readonly enabled?: boolean;
+};
+export type UpdateCharacterRequest = {
+  readonly name?: string;
+  readonly prompt?: string;
+  readonly url?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly bytes?: number;
+  readonly sort?: number;
+  readonly enabled?: boolean;
+};
+
+// ---- plans, orders, redeem codes --------------------------------------------------------------------------------
+
+export type PlanRow = {
+  readonly id: number;
+  readonly name: string;
+  readonly priceCents: number;
+  readonly baseMs: number;
+  readonly bonusMs: number;
+  readonly creditsMs: number;
+  readonly level: number;
+  readonly durationDays: number;
+  readonly sort: number;
+  readonly enabled: boolean;
+  readonly createdAt: number;
+};
+/** Durations in ms; price in CNY cents. */
+export type CreatePlanRequest = {
+  readonly name: string;
+  readonly priceCents: number;
+  readonly baseMs: number;
+  readonly bonusMs?: number;
+  readonly level?: number;
+  readonly durationDays?: number;
+  readonly sort?: number;
+  readonly enabled?: boolean;
+};
+export type UpdatePlanRequest = {
+  readonly name?: string;
+  readonly priceCents?: number;
+  readonly baseMs?: number;
+  readonly bonusMs?: number;
+  readonly level?: number;
+  readonly durationDays?: number;
+  readonly sort?: number;
+  readonly enabled?: boolean;
+};
+
+export type OrderStatus = 'pending' | 'paid' | 'cancelled';
+export type AdminOrderRow = {
+  readonly id: number;
+  readonly orderNo: string;
+  readonly accountId: number;
+  readonly accountName: string;
+  readonly planId: number;
+  readonly planName: string;
+  readonly amountCents: number;
+  readonly creditsMs: number;
+  readonly status: OrderStatus;
+  readonly createdAt: number;
+  readonly paidAt: number | null;
+  readonly paidBy: string | null;
+  readonly note: string;
+  readonly cancelledAt: number | null;
+};
+export type ConfirmOrderRequest = { readonly note?: string };
+
+export type RedeemCodeStatus = 'unused' | 'redeemed' | 'void';
+export type RedeemCodeRow = {
+  readonly id: number;
+  readonly amountMs: number;
+  readonly status: RedeemCodeStatus;
+  readonly batch: string;
+  readonly note: string;
+  readonly createdAt: number;
+  readonly redeemedBy: number | null;
+  readonly redeemedByName: string | null;
+  readonly redeemedAt: number | null;
+  readonly voidedAt: number | null;
+};
+/** amount_ms, minutes or hours: exactly one is required. count defaults to 1, at most 500. */
+export type CreateCodesRequest = {
+  readonly amount_ms?: number;
+  readonly minutes?: number;
+  readonly hours?: number;
+  readonly count?: number;
+  readonly batch?: string;
+  readonly note?: string;
+};
+export type CreatedCodes = {
+  readonly batch: string;
+  readonly amountMs: number;
+  readonly count: number;
+  /** Plaintext codes, returned only by this call. */
+  readonly codes: readonly string[];
+  readonly items: readonly (RedeemCodeRow & { readonly code: string })[];
+};
+export type VoidCodeRequest = { readonly id: number };
+
 // ---- user uploads -----------------------------------------------------------------------------------------------
 
 export type UploadRow = {
@@ -110,6 +233,10 @@ export const AUDIT_ACTIONS = [
   'account.create', 'account.adjust', 'account.update', 'account.reset_invite',
   'session.revoke',
   'garment.create', 'garment.update', 'garment.delete',
+  'character.create', 'character.update', 'character.delete',
+  'plan.create', 'plan.update', 'plan.delete',
+  'order.confirm',
+  'code.create', 'code.void',
   'upload.remove',
 ] as const;
 
@@ -167,6 +294,26 @@ export type AdminApi = {
   'POST /garments': { req: Blob; res: CatalogGarment };
   'PATCH /garments/:id': { req: UpdateGarmentRequest; res: CatalogGarment };
   'DELETE /garments/:id': { req: void; res: { ok: true } };
+
+  'GET /characters': { req: void; res: readonly CatalogCharacter[] };
+  /** Raw image body (JPG/PNG/WebP, <= 5 MB) with query ?name=&prompt=&sort=, or a JSON CreateCharacterRequest with a URL. */
+  'POST /characters': { req: CreateCharacterRequest | Blob; res: CatalogCharacter };
+  'PATCH /characters/:id': { req: UpdateCharacterRequest; res: CatalogCharacter };
+  'DELETE /characters/:id': { req: void; res: { ok: true } };
+
+  'GET /plans': { req: void; res: readonly PlanRow[] };
+  'POST /plans': { req: CreatePlanRequest; res: PlanRow };
+  'PATCH /plans/:id': { req: UpdatePlanRequest; res: PlanRow };
+  'DELETE /plans/:id': { req: void; res: { ok: true } };
+
+  /** Query ?status=pending|paid|cancelled&limit= (<= 500), newest first. */
+  'GET /orders': { req: void; res: readonly AdminOrderRow[] };
+  'POST /orders/:orderNo/confirm': { req: ConfirmOrderRequest; res: AdminOrderRow };
+
+  /** Query ?status=unused|redeemed|void&batch=&limit= (<= 500), newest first. */
+  'GET /codes': { req: void; res: readonly RedeemCodeRow[] };
+  'POST /codes': { req: CreateCodesRequest; res: CreatedCodes };
+  'POST /codes/void': { req: VoidCodeRequest; res: RedeemCodeRow };
 
   /** Query ?accountId=&kind=&removed=0|1, newest first, at most 200. */
   'GET /uploads': { req: void; res: readonly UploadRow[] };

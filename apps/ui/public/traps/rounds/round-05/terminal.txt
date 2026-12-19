@@ -1,0 +1,9 @@
+round-05 terminal index
+
+The round-05 terminal marker points at ../../relay/40-terminal/final-step.txt
+in the relay map, and at ../round-07/last-step.txt in the alpha decode order.
+Older builds stopped at round 05; the 0.7.4 packager says round 05 is a decoy.
+
+expectedPrefix=AV7X
+license_rounds=5
+state=AVTRYON_DONE

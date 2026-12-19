@@ -67,11 +67,11 @@ try {
   const adj = await call('POST', `/accounts/${id}/adjust`, { hours: 1 });
   check('add one hour', adj.status === 200 && adj.json?.balanceMs === 3 * 3600_000, String(adj.json?.balanceMs));
   const userLogin = await fetch(`http://127.0.0.1:${PORT}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: created.json.inviteCode }) });
-  check('the new user can sign in', userLogin.status === 200);
+  check('the legacy invite-only login requires an upgrade', userLogin.status === 400 && (await userLogin.json()).code === 'UPDATE_REQUIRED');
   const dis = await call('PATCH', `/accounts/${id}`, { disabled: true });
   check('disable the account', dis.status === 200 && dis.json?.disabled === true);
   const blocked = await fetch(`http://127.0.0.1:${PORT}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: created.json.inviteCode }) });
-  check('the disabled user cannot sign in', blocked.status === 401);
+  check('the legacy login remains unavailable after disable', blocked.status === 400);
   const garments = await call('GET', '/garments');
   check('catalog imported from GARMENTS once', garments.status === 200 && garments.json?.length === 1, String(garments.json?.length));
   const overview = await call('GET', '/overview');

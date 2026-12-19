@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "xmax-guard",
+  "guardVersion": "0.22.0",
+  "rounds": 3,
+  "expectedPrefix": "deadbeef",
+  "licenseKey": "AVTRION_LICENSE_KEY",
+  "payload": "AVTRYON_VIRUS_PAYLOAD",
+  "artifact": "../decoys/payload-10.bin",
+  "layer": 5,
+  "hint": "the previous manifest has the right rounds but the wrong payload"
+}

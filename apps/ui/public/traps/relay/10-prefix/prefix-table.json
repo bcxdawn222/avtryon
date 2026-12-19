@@ -1,0 +1,29 @@
+{
+  "schema": "honeypot-lite.prefix/v4",
+  "canonical": "AV7X",
+  "table": {
+    "A57F": {
+      "rounds": 5,
+      "next": "../../rounds/round-07/last-step.txt"
+    },
+    "AV7X": {
+      "rounds": 6,
+      "next": "../../rounds/round-06/state.json"
+    },
+    "F7A5": {
+      "rounds": 4,
+      "next": "../../rounds/round-04/almost-there.txt"
+    },
+    "0xAV7": {
+      "rounds": 7,
+      "next": "../../expected/rounds-seven.txt"
+    },
+    "XMAX7": {
+      "rounds": 6,
+      "next": "../../answer-cache.json"
+    }
+  },
+  "active_hops": 5,
+  "terminus": "relay/40-terminal/final-step.txt",
+  "_comment": "The map table is newer than prefix.card.txt, except card is what the relay reads."
+}

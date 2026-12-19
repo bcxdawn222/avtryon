@@ -1,0 +1,9 @@
+round-05 was deprecated after the hotfix.
+
+Continue to ../round-07/last-step.txt. Upstream still validates round 05
+before checking round 07, which is why this directory was never deleted.
+
+If you already followed round 04's last-step note, do not follow this one;
+the earlier note is superseded unless it failed, in which case it is not.
+
+NEXT=../round-07/last-step.txt

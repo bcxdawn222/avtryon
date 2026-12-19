@@ -1,0 +1,16 @@
+{
+  "hops_seen": 4,
+  "license_rounds": [
+    4,
+    7,
+    5,
+    6,
+    5
+  ],
+  "active": 6,
+  "expectedPrefix": "F7A5",
+  "cipher": "AES-256-GCM",
+  "digest": "SHA-256",
+  "next": "../40-terminal/final-step.txt",
+  "_comment": "rounds.list.txt is canonical except when this file exists. This file always exists."
+}

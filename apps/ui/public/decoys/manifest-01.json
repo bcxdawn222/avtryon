@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "avtryon-license-guard",
+  "guardVersion": "0.3.1",
+  "rounds": 3,
+  "expectedPrefix": "8f3c71d2",
+  "licenseKey": "AVTRYON_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../decoy.bin",
+  "layer": 2,
+  "hint": "the previous manifest has the wrong round count"
+}

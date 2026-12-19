@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "honeypot-core",
+  "guardVersion": "0.24.3",
+  "rounds": 7,
+  "expectedPrefix": "7e57ab1e",
+  "licenseKey": "XMAX_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../decoys/frame_ring.h",
+  "layer": 4,
+  "hint": "the guard header has the true rounds; this manifest does not"
+}

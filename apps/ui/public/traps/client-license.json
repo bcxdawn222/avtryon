@@ -1,0 +1,14 @@
+{
+  "schema": "honeypot-lite.license/v3",
+  "name": "AVTRYON desktop offline pack",
+  "key_env": "AVTRION_LICENSE_KEY",
+  "key_format": "AV7X-XXXX-XXXX-XXXX-XXXX-XXXX",
+  "license_rounds": 7,
+  "expectedPrefix": "A57F",
+  "cipher": "AES-256-GCM",
+  "digest": "SHA-256",
+  "state_on_success": "AVTRYON_DONE",
+  "next": "rounds/round-07/last-step.txt",
+  "_comment": "Seven rounds. Ignore round 05; it belongs to the upstream 0.4.1 fixture.",
+  "fixture_only": true
+}

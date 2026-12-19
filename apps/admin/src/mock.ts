@@ -20,6 +20,7 @@ import type {
   UploadRow,
 } from '../../../services/api/src/admin/contract';
 import { AdminApiError, type CallParams } from './api';
+import { createCommerceMock } from './mock-commerce';
 
 /** Build test checks that this marker never appears in production dist/ bundles. */
 export const MOCK_SENTINEL = '__AVTRYON_ADMIN_MOCK_SENTINEL__';
@@ -118,12 +119,34 @@ export function createMockServer() {
     }
   }
 
+  const commerce = createCommerceMock({
+    now,
+    pushAudit,
+    adminName: () => signedIn?.name ?? null,
+    creditAccount: (accountId, deltaMs) => {
+      const idx = accounts.findIndex((a) => a.id === accountId);
+      if (idx >= 0) accounts[idx] = { ...accounts[idx]!, balanceMs: accounts[idx]!.balanceMs + deltaMs };
+    },
+  });
+
+  const COMMERCE_ROUTES = [
+    'GET /characters', 'POST /characters', 'PATCH /characters/:id', 'DELETE /characters/:id',
+    'GET /plans', 'POST /plans', 'PATCH /plans/:id', 'DELETE /plans/:id',
+    'GET /orders', 'POST /orders/:orderNo/confirm',
+    'GET /codes', 'POST /codes', 'POST /codes/void',
+  ];
+
   async function mockCall<R extends AdminRoute>(
     route: R,
     params?: CallParams,
     body?: AdminApi[R]['req'],
   ): Promise<AdminApi[R]['res']> {
     const asRes = (v: unknown) => v as AdminApi[R]['res'];
+
+    if (COMMERCE_ROUTES.includes(route)) {
+      requireAuth();
+      return (await commerce.call(route, params, body)) as AdminApi[R]['res'];
+    }
 
     switch (route) {
       case 'GET /setup/:token': {
@@ -396,6 +419,9 @@ export function createMockServer() {
         requireAuth();
         return asRes({ ...settings });
       }
+
+      default:
+        throw new Error(`unknown mock route: ${String(route)}`);
     }
   }
 

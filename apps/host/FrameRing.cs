@@ -8,20 +8,24 @@ namespace Avtryon.Host;
 // Writer side of the frame ring. native/vcam/include/frame_ring.h holds the layout and the reference Writer this class
 // follows; lint frame_ring_layout keeps the constants below equal to it. The host copies compositor NV12 bytes and
 // never changes them, so every frame in the ring stays exactly as the compositor drew it.
+//
+// One ring file carries every supported output size (NV12, even sides): 1280x720, 720x1280, 1920x1080, 1080x1920,
+// 1536x1152 and 1152x1536. Slots are sized for the largest (1920x1080); the header's width, height and frameBytes say
+// which size is live right now, so readers copy only its leading activeFrameBytes from each slot.
 sealed unsafe class FrameRing : IDisposable
 {
     public const uint Magic = 0x52545641;
-    public const uint Version = 2;
+    public const uint Version = 3;
     public const uint Width = 1280;
     public const uint Height = 720;
     public const uint FourccNv12 = 0x3231564E;
-    public const uint FrameBytes = 1382400;
+    public const uint MaxFrameBytes = 3110400;  // 1920x1080 NV12: slot image capacity, not the live frame length
     public const uint FrameSlots = 3;
     public const uint PausedSlot = 3;
     public const uint HeaderBytes = 4096;
     public const uint SlotHeaderBytes = 64;
-    public const uint SlotStride = 1384448;
-    public const uint TotalBytes = 5541888;
+    public const uint SlotStride = 3112960;  // 64 + MaxFrameBytes rounded up to 4096
+    public const uint TotalBytes = 12455936;
 
     const uint OffMagic = 0;
     const uint OffVersion = 4;
@@ -44,6 +48,9 @@ sealed unsafe class FrameRing : IDisposable
     readonly MemoryMappedViewAccessor view;
     readonly byte* ring;
     uint next;
+    uint activeWidth = Width;
+    uint activeHeight = Height;
+    uint activeFrameBytes = DefaultFrameBytes;
 
     FrameRing(MemoryMappedFile map, MemoryMappedViewAccessor view)
     {
@@ -76,6 +83,27 @@ sealed unsafe class FrameRing : IDisposable
 
     public uint NextSlot => next;
 
+    /// <summary>The width the header currently publishes (1280 until the page sends ready).</summary>
+    public uint ActiveWidth => Volatile.Read(ref activeWidth);
+
+    /// <summary>The height the header currently publishes (720 until the page sends ready).</summary>
+    public uint ActiveHeight => Volatile.Read(ref activeHeight);
+
+    /// <summary>Bytes of one live frame: width * height * 3 / 2 of the active size, never MaxFrameBytes by default.</summary>
+    public uint ActiveFrameBytes => Volatile.Read(ref activeFrameBytes);
+
+    /// <summary>The default landscape 720p frame size, shown before the page's ready message arrives.</summary>
+    public static uint DefaultFrameBytes => Width * Height * 3 / 2;
+
+    /// <summary>Every output size the ring carries (NV12, even sides): 720p and 1080p both ways plus 4:3 and 3:4.</summary>
+    public static bool SizeOk(uint width, uint height) =>
+        (width == Width && height == Height) || (width == Height && height == Width) ||
+        (width == 1920 && height == 1080) || (width == 1080 && height == 1920) ||
+        (width == 1536 && height == 1152) || (width == 1152 && height == 1536);
+
+    /// <summary>NV12 bytes of one frame at width x height, or 0 when the size is not supported.</summary>
+    public static uint FrameBytesOf(uint width, uint height) => SizeOk(width, height) ? width * height * 3 / 2 : 0;
+
     public void Write(uint seq, ReadOnlySpan<byte> nv12)
     {
         uint slot = next;
@@ -90,38 +118,61 @@ sealed unsafe class FrameRing : IDisposable
         Commit(PausedSlot, 0, 0);
     }
 
-    /// <summary>The page composes this size: landscape Width x Height or portrait Height x Width. Same bytes per frame.</summary>
-    public static bool SizeOk(uint width, uint height) => (width == Width && height == Height) || (width == Height && height == Width);
-
-    /// <summary>Tells the camera which orientation the frames are; it shows black to a stream opened on the other one.</summary>
+    /// <summary>Switches the active frame size (one of the supported sizes) and publishes it in the header.</summary>
     public void SetSize(uint width, uint height)
     {
-        if (!SizeOk(width, height)) throw new ArgumentException($"frame size {width}x{height} is neither {Width}x{Height} nor {Height}x{Width}");
-        Volatile.Write(ref U32(ring + OffWidth), width);
+        if (!SizeOk(width, height))
+            throw new ArgumentException($"frame size {width}x{height} is not supported (supported: 1280x720, 720x1280, 1920x1080, 1080x1920, 1536x1152, 1152x1536)");
+        if (width == activeWidth && height == activeHeight) return;
+        uint bytes = FrameBytesOf(width, height);
+        // Drop old frames and the old paused card first, then publish frameBytes, height, width in that order: a reader
+        // that sees a half-written set rejects it (the frame byte count does not match width x height) and shows black.
+        Interlocked.Exchange(ref *(long*)(ring + OffLatest), 0);
+        Volatile.Write(ref U32(Slot(PausedSlot) + OffLock), 0);
+        Volatile.Write(ref U32(ring + OffFrameBytes), bytes);
         Volatile.Write(ref U32(ring + OffHeight), height);
+        Volatile.Write(ref U32(ring + OffWidth), width);
+        Volatile.Write(ref activeFrameBytes, bytes);
+        Volatile.Write(ref activeHeight, height);
+        Volatile.Write(ref activeWidth, width);
     }
 
     void WriteHeader(bool resized)
     {
+        uint previousVersion = Volatile.Read(ref U32(ring + OffVersion));
+        uint previousWidth = Volatile.Read(ref U32(ring + OffWidth));
+        uint previousHeight = Volatile.Read(ref U32(ring + OffHeight));
+        uint previousBytes = Volatile.Read(ref U32(ring + OffFrameBytes));
+        bool layoutChanged = resized || previousVersion != Version || previousWidth != Width || previousHeight != Height ||
+                             previousBytes != DefaultFrameBytes;
+        activeWidth = Width;
+        activeHeight = Height;
+        activeFrameBytes = DefaultFrameBytes;
         Volatile.Write(ref U32(ring + OffMagic), Magic);
         Volatile.Write(ref U32(ring + OffVersion), Version);
         Volatile.Write(ref U32(ring + OffWidth), Width);
         Volatile.Write(ref U32(ring + OffHeight), Height);
         Volatile.Write(ref U32(ring + OffFormat), FourccNv12);
-        Volatile.Write(ref U32(ring + OffFrameBytes), FrameBytes);
+        Volatile.Write(ref U32(ring + OffFrameBytes), DefaultFrameBytes);
         Volatile.Write(ref U32(ring + OffSlotCount), FrameSlots);
         Volatile.Write(ref U32(ring + OffWriterPid), (uint)Environment.ProcessId);
-        if (resized) Interlocked.Exchange(ref *(long*)(ring + OffLatest), 0);
+        if (layoutChanged)
+        {
+            Interlocked.Exchange(ref *(long*)(ring + OffLatest), 0);
+            Volatile.Write(ref U32(Slot(PausedSlot) + OffLock), 0);
+        }
         uint last = (uint)Interlocked.Read(ref *(long*)(ring + OffLatest));
         next = last != 0 && last <= FrameSlots ? last % FrameSlots : 0;
     }
 
     void Fill(uint slot, ReadOnlySpan<byte> nv12)
     {
-        if (nv12.Length != FrameBytes) throw new ArgumentException($"NV12 frame must be {FrameBytes} bytes, got {nv12.Length}");
+        uint bytes = activeFrameBytes;
+        if (nv12.Length != bytes)
+            throw new ArgumentException($"NV12 frame must be {bytes} bytes for {activeWidth}x{activeHeight}, got {nv12.Length}");
         byte* s = Slot(slot);
         Interlocked.Increment(ref *(int*)(s + OffLock));
-        nv12.CopyTo(new Span<byte>(s + SlotHeaderBytes, (int)FrameBytes));
+        nv12.CopyTo(new Span<byte>(s + SlotHeaderBytes, (int)bytes));
     }
 
     void Commit(uint slot, uint seq, ulong timestampUs)

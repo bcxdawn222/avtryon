@@ -18,8 +18,7 @@ class RingFeed {
  public:
   static constexpr LONGLONG kFrame100ns = 10000000 / 30;
 
-  RingFeed() : black_(avtryon::ring::kFrameBytes) {
-    avtryon::ring::Reader::Black(black_);
+  RingFeed() {
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
   }
 
@@ -57,21 +56,24 @@ class RingFeed {
     return due;
   }
 
-  /** NV12 bytes (kFrameBytes) to show now for a stream width wide. Black when the host writes the other orientation:
-   * the bytes would be a valid frame of the wrong shape. */
-  const uint8_t* Frame(uint32_t width) {
+  /** NV12 bytes (width x height, the stream's active size) to show now. Black at that size when the ring is missing,
+   * invalid, or writes another size: the bytes would be a valid frame of the wrong shape. */
+  const uint8_t* Frame(uint32_t width, uint32_t height) {
     const uint64_t nowUs = QpcMicroseconds();
     if (!reader_ && nowUs >= nextOpenUs_) Open(nowUs);
-    if (!reader_ || !reader_->LayoutMatches() || reader_->width() != width) return black_.data();
-    reader_->Next(nowUs);
-    return reader_->frame().data();
+    if (reader_ && reader_->Sync()) {
+      reader_->Next(nowUs);
+      if (reader_->width() == width && reader_->height() == height) return reader_->frame().data();
+    }
+    return BlackFor(width, height);
   }
 
-  /** The width the host writes now (kWidth until a ring is there), so the stream can offer that orientation first. */
-  uint32_t RingWidth() {
+  /** The size the host writes now (1280x720 until a ring is there), so the stream can offer it first. */
+  avtryon::ring::Size RingSize() {
     const uint64_t nowUs = QpcMicroseconds();
     if (!reader_ && nowUs >= nextOpenUs_) Open(nowUs);
-    return reader_ && reader_->LayoutMatches() ? reader_->width() : avtryon::ring::kWidth;
+    if (reader_ && reader_->Sync()) return {reader_->width(), reader_->height()};
+    return {avtryon::ring::kWidth, avtryon::ring::kHeight};
   }
 
   /** The clock the host stamps frames with (FrameRing.NowUs in apps/host). */
@@ -91,6 +93,15 @@ class RingFeed {
   }
 
  private:
+  const uint8_t* BlackFor(uint32_t width, uint32_t height) {
+    if (blackWidth_ != width || blackHeight_ != height) {
+      avtryon::ring::Reader::Black(black_, width, height);
+      blackWidth_ = width;
+      blackHeight_ = height;
+    }
+    return black_.data();
+  }
+
   void Open(uint64_t nowUs) {
     nextOpenUs_ = nowUs + 1000000;
     Close();
@@ -115,6 +126,8 @@ class RingFeed {
   }
 
   std::vector<uint8_t> black_;
+  uint32_t blackWidth_ = 0;
+  uint32_t blackHeight_ = 0;
   HANDLE timer_ = nullptr;
   HANDLE file_ = INVALID_HANDLE_VALUE;
   HANDLE mapping_ = nullptr;

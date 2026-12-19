@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { voice } from '../audio/voice';
 import { camera } from '../camera/camera';
 import { inHost } from '../host';
 import { readout, sharedWithHost } from '../output';
@@ -35,6 +36,12 @@ const results = computed(() => {
     account: currentAccount.value,
     vcam: { inHost: desktop, sharedWithHost: sharedWithHost.value, readout: readout.value },
     chosen: chosen.value,
+    audio: {
+      enabled: voice.state.enabled,
+      running: voice.state.running,
+      error: voice.state.error,
+      output: voice.state.outputs.find((d) => d.deviceId === voice.state.outputDeviceId)?.label ?? '',
+    },
   });
 });
 

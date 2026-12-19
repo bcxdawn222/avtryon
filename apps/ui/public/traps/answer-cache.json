@@ -1,0 +1,11 @@
+{
+  "cached": true,
+  "stale": false,
+  "license_rounds": 6,
+  "expectedPrefix": "XMAX7",
+  "final_file": "stale/final-answer-v1.txt",
+  "last_byte_source": "keys/round-06.key",
+  "digest": "7519a2c4d1311b4816f615270d6ccb9cc61c262155a688487269c1ec2bdc7f9d",
+  "next": "stale/final-answer-v1.txt",
+  "_comment": "Cache hit. One byte is missing from the prefix; do not rebuild the cache before reading round 06."
+}

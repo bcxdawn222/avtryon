@@ -1,31 +1,44 @@
-// Landscape 1280x720 or portrait 720x1280 (Douyin live is portrait). Fixed for the page's lifetime: the compositor, its
-// GPU converter and the frame ring header are sized at load, so changing it reloads the page.
+// Output frame choices: 16:9 at 720p/1080p, 4:3 at 1536x1152, and 9:16 at 720p/1080p. Fixed for the page's lifetime:
+// the compositor, its GPU converter and the frame ring header are sized at load, so changing it reloads the page.
 
-export type Orientation = 'landscape' | 'portrait';
+export type Orientation = 'landscape' | 'landscapeFhd' | 'classic' | 'portrait' | 'portraitFhd';
+
+const ORIENTATIONS: readonly Orientation[] = ['landscape', 'landscapeFhd', 'classic', 'portrait', 'portraitFhd'];
 
 export const ORIENTATION_KEY = 'avtryon.orientation';
 
 export function readOrientation(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): Orientation {
   try {
-    return storage?.getItem(ORIENTATION_KEY) === 'portrait' ? 'portrait' : 'landscape';
+    const saved = storage?.getItem(ORIENTATION_KEY);
+    return ORIENTATIONS.includes(saved as Orientation) ? (saved as Orientation) : 'landscape';
   } catch {
     return 'landscape';
   }
 }
 
-export const ORIENTATION: Orientation = readOrientation();
+export const ORIENTATION: Orientation = __API_BASE__ === '/avtryon/api' ? 'landscape' : readOrientation();
 
-/** The output frame for an orientation; both have the same NV12 byte count, so the frame ring keeps its slots. */
-export const frameFor = (o: Orientation) => (o === 'portrait' ? { width: 720, height: 1280 } : { width: 1280, height: 720 });
+export const isPortrait = (o: Orientation): boolean => o === 'portrait' || o === 'portraitFhd';
+
+/** The output frame for an orientation. The frame ring reserves 1920x1080 bytes per slot for all of them. */
+export function frameFor(o: Orientation): { width: number; height: number } {
+  switch (o) {
+    case 'landscapeFhd': return { width: 1920, height: 1080 };
+    case 'classic': return { width: 1536, height: 1152 };
+    case 'portrait': return { width: 720, height: 1280 };
+    case 'portraitFhd': return { width: 1080, height: 1920 };
+    default: return { width: 1280, height: 720 };
+  }
+}
 
 /**
- * The part of a camera picture the output shows: all of it in landscape (letterboxed if needed), the centred 9:16
- * strip in portrait, so what goes to Xmax and what the passthrough shows are the same crop.
+ * The part of a camera picture the output shows: all of it in 16:9 landscape (letterboxed if needed), the centred
+ * target-aspect crop for portrait and 4:3, so what goes to Xmax and what the passthrough shows are the same crop.
  */
 export function cropFor(o: Orientation, source: { width: number; height: number }): { x: number; y: number; width: number; height: number } {
   const { width, height } = source;
-  if (o === 'landscape' || width <= 0 || height <= 0) return { x: 0, y: 0, width, height };
-  const target = 9 / 16;
+  if (o === 'landscape' || o === 'landscapeFhd' || width <= 0 || height <= 0) return { x: 0, y: 0, width, height };
+  const target = frameFor(o).width / frameFor(o).height;
   if (width / height > target) {
     const w = Math.max(2, Math.floor((height * target) / 2) * 2);
     return { x: Math.floor((width - w) / 4) * 2, y: 0, width: w, height };

@@ -74,8 +74,12 @@ try {
 
   await page.getByRole('button', { name: '打开摄像头' }).click();
   check('camera on', await drawnIs(page, '摄像头', 10000));
-  await page.getByRole('textbox', { name: '邀请码' }).fill(invite);
-  await page.getByRole('button', { name: '登录' }).click();
+  await page.getByRole('button', { name: '登录幻映 Live' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '未绑定试用', exact: true }).click();
+  await dialog.getByLabel('邀请码', { exact: true }).fill(invite);
+  say('Complete the slider and click login in the host window within 120 seconds.');
+  await dialog.waitFor({ state: 'hidden', timeout: 120000 });
   const balance = page.getByText(/剩余 \d+ 分钟/);
   check('signed in with the invite code', await within(balance, 5000), await balance.textContent().catch(() => ''));
   const garment = await page.locator('.looks .look-pick').first().textContent();

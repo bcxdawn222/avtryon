@@ -13,12 +13,19 @@ public sealed class HostMessageTests
     [Theory]
     [InlineData(1280u, 720u, true)]
     [InlineData(720u, 1280u, true)]
-    [InlineData(1920u, 1080u, false)]
+    [InlineData(1920u, 1080u, true)]
+    [InlineData(1080u, 1920u, true)]
+    [InlineData(1536u, 1152u, true)]
+    [InlineData(1152u, 1536u, true)]
+    [InlineData(640u, 480u, false)]
     [InlineData(720u, 720u, false)]
-    public void Only_landscape_and_portrait_sizes_fit_the_ring(uint w, uint h, bool ok) => Assert.Equal(ok, FrameRing.SizeOk(w, h));
+    public void Only_supported_sizes_fit_the_ring(uint w, uint h, bool ok) => Assert.Equal(ok, FrameRing.SizeOk(w, h));
 
     [Fact]
     public void Frame_error_has_no_fields() => Assert.Equal(new FrameFailed(), HostMessage.Parse("{\"t\":\"frameError\"}"));
+
+    [Fact]
+    public void Install_audio_driver_has_no_fields() => Assert.Equal(new InstallAudioDriver(), HostMessage.Parse("{\"t\":\"installAudioDriver\"}"));
 
     [Theory]
     [InlineData("{\"t\":\"frame\",\"seq\":-1,\"slot\":0,\"at\":1}")]

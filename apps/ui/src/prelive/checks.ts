@@ -8,7 +8,7 @@ import type { Look } from '../tryon/look';
 export const HEALTH_TIMEOUT_MS = 2_000;
 export const LOW_BALANCE_MS = 10 * 60_000;
 
-export type CheckId = 'camera' | 'service' | 'account' | 'vcam' | 'look';
+export type CheckId = 'camera' | 'service' | 'account' | 'vcam' | 'look' | 'audio';
 export type CheckLevel = 'ok' | 'warn' | 'bad' | 'skip';
 
 export type CheckResult = {
@@ -20,10 +20,11 @@ export type CheckResult = {
 
 export const CHECK_TITLES: Record<CheckId, string> = {
   camera: '摄像头',
-  service: 'avtryon 服务',
+  service: '幻映 Live 服务',
   account: '登录和时长',
   vcam: '虚拟摄像头',
   look: '素材',
+  audio: '虚拟麦克风',
 };
 
 export type CameraSnapshot =
@@ -49,12 +50,20 @@ export type VcamSnapshot = {
   readonly readout: Readout | null;
 };
 
+export type AudioSnapshot = {
+  readonly enabled: boolean;
+  readonly running: boolean;
+  readonly error: string;
+  readonly output: string;
+};
+
 export type PreliveSnapshot = {
   readonly camera: CameraSnapshot;
   readonly service: ServiceSnapshot;
   readonly account: AccountSnapshot;
   readonly vcam: VcamSnapshot;
   readonly chosen: Pick<Look, 'name'> | null;
+  readonly audio?: AudioSnapshot;
 };
 
 export type Summary = {
@@ -132,28 +141,28 @@ function cameraFailureResult(reason: CameraFailure): CheckResult {
 
 export function checkService(state: ServiceSnapshot): CheckResult {
   if (state.kind === 'ok') {
-    return { id: 'service', level: 'ok', text: 'avtryon 服务连接正常' };
+    return { id: 'service', level: 'ok', text: '幻映 Live 服务连接正常' };
   }
   if (state.kind === 'timeout') {
     return {
       id: 'service',
       level: 'bad',
-      text: '连接 avtryon 服务超时',
-      fix: '检查网络或确认 avtryon 服务已启动，稍后点「重新检查」。',
+      text: '连接 幻映 Live 服务超时',
+      fix: '检查网络或确认 幻映 Live 服务已启动，稍后点「重新检查」。',
     };
   }
   if (state.status !== undefined) {
     return {
       id: 'service',
       level: 'bad',
-      text: `avtryon 服务返回异常（${state.status}）`,
+      text: `幻映 Live 服务返回异常（${state.status}）`,
       fix: '稍后重试，或联系管理员确认服务状态。',
     };
   }
   return {
     id: 'service',
     level: 'bad',
-    text: '连不上 avtryon 服务',
+    text: '连不上 幻映 Live 服务',
     fix: '检查网络连接，确认服务已启动后点「重新检查」。',
   };
 }
@@ -207,7 +216,7 @@ export function checkVcam(vcam: VcamSnapshot): CheckResult {
       id: 'vcam',
       level: 'bad',
       text: '还没连上虚拟摄像头通道',
-      fix: '重启 avtryon 桌面版；如果还不行，确认虚拟摄像头已安装。',
+      fix: '重启 幻映 Live 桌面版；如果还不行，确认虚拟摄像头已安装。',
     };
   }
   if (!vcam.readout) {
@@ -215,7 +224,7 @@ export function checkVcam(vcam: VcamSnapshot): CheckResult {
       id: 'vcam',
       level: 'warn',
       text: '通道已连上，还没送出画面帧',
-      fix: '稍等片刻后点「重新检查」；若一直没帧，重启 avtryon 桌面版。',
+      fix: '稍等片刻后点「重新检查」；若一直没帧，重启 幻映 Live 桌面版。',
     };
   }
   const mode = vcam.readout === 'gpu' ? 'GPU 读出' : 'CPU 读出';
@@ -235,13 +244,30 @@ export function checkLook(chosen: Pick<Look, 'name'> | null): CheckResult {
 }
 
 export function evaluateChecks(snapshot: PreliveSnapshot): CheckResult[] {
-  return [
+  const results: CheckResult[] = [
     checkCamera(snapshot.camera),
     checkService(snapshot.service),
     checkAccount(snapshot.account),
     checkVcam(snapshot.vcam),
     checkLook(snapshot.chosen),
   ];
+  if (snapshot.audio) results.push(checkAudio(snapshot.audio));
+  return results;
+}
+
+export function checkAudio(audio: AudioSnapshot): CheckResult {
+  if (!audio.enabled) {
+    return { id: 'audio', level: 'warn', text: '虚拟麦克风没开', fix: '去「设置」页开启「音画同步」，输出选 CABLE Input，会议/直播软件里选 CABLE Output 当麦克风。' };
+  }
+  if (audio.running) {
+    return { id: 'audio', level: 'ok', text: audio.output ? `虚拟麦克风运行中 → ${audio.output}` : '虚拟麦克风运行中' };
+  }
+  return {
+    id: 'audio',
+    level: audio.error ? 'bad' : 'warn',
+    text: audio.error || '虚拟麦克风正在启动',
+    fix: audio.error ? '去「设置」页检查麦克风、输出设备（CABLE Input）和音画同步开关。' : undefined,
+  };
 }
 
 export function summarizeChecks(results: readonly CheckResult[]): Summary {

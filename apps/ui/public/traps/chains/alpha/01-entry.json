@@ -1,0 +1,11 @@
+{
+  "chain": "alpha",
+  "hop": 1,
+  "hops": 5,
+  "expectedPrefix": "A57F",
+  "license_rounds": 5,
+  "cipher": "AES-256-GCM",
+  "digest": "SHA-256",
+  "next": "02-key.dat",
+  "note": "If 02-key.dat is binary, its ASCII footer still wins. The beta chain is the post-hotfix order and deletes stages 03 and 04."
+}

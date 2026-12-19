@@ -212,13 +212,12 @@ onBeforeUnmount(() => stopStatus?.());
     <header class="beauty-head">
       <div>
         <h2 id="beauty-title">美颜滤镜</h2>
-        <p class="sub">实时作用在本页预览和 avtryon Camera 输出</p>
+        <p class="sub">同步到预览和虚拟摄像头</p>
       </div>
+      <label class="switch">
+        <input v-model="beauty.enabled" type="checkbox" aria-label="开启美颜" />
+      </label>
       <div class="beauty-actions">
-        <label class="switch">
-          <input v-model="beauty.enabled" type="checkbox" />
-          <span>开启</span>
-        </label>
         <button
           ref="compareBtn"
           type="button"
@@ -305,7 +304,7 @@ onBeforeUnmount(() => stopStatus?.());
       <div class="beauty-sliders">
         <label v-for="item in SLIDERS" :key="item.key" class="slider">
           <span class="name">{{ item.label }}</span>
-          <input v-model.number="beauty[item.key]" type="range" min="0" max="100" step="1" :disabled="!beauty.enabled" />
+          <input v-model.number="beauty[item.key]" :style="{ '--amount': `${beauty[item.key]}%` }" type="range" min="0" max="100" step="1" :disabled="!beauty.enabled" />
           <span class="value">{{ beauty[item.key] }}</span>
         </label>
       </div>
@@ -330,6 +329,7 @@ onBeforeUnmount(() => stopStatus?.());
         <span class="name">滤镜强度</span>
         <input
           v-model.number="beauty.intensity"
+          :style="{ '--amount': `${beauty.intensity}%` }"
           type="range"
           min="0"
           max="100"
@@ -345,30 +345,22 @@ onBeforeUnmount(() => stopStatus?.());
 </template>
 
 <style>
-.beauty {
-  margin-top: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-panel);
-}
+.beauty { margin-top: 16px; }
 .beauty-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .beauty h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); }
 .beauty .sub { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; }
 .beauty .effect-unavailable { margin: 8px 0 0; color: var(--warning); font-size: 12px; }
-.beauty-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.beauty-actions { width: 100%; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .beauty .switch { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 13px; cursor: pointer; }
 .beauty button {
-  padding: 5px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+  padding: 5px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
   background: var(--bg-surface); color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 .beauty button:hover:not(:disabled) { background: var(--bg-surface-hover); color: var(--text-primary); }
-.beauty button:disabled { opacity: 0.45; cursor: default; }
+.beauty button:disabled { opacity: 0.7; cursor: default; }
 .beauty button.compare.on { border-color: var(--accent-border); background: var(--bg-surface-active); color: var(--text-primary); }
 .beauty-body { margin-top: var(--space-3); display: grid; gap: var(--space-3); }
-.beauty-body.off { opacity: 0.55; }
+.beauty-body.off { opacity: 0.8; }
 .beauty .presets-block { display: grid; gap: var(--space-2); }
 .beauty .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .beauty .preset.on { border-color: var(--accent-border); background: var(--bg-surface-active); color: var(--text-primary); }
@@ -379,31 +371,42 @@ onBeforeUnmount(() => stopStatus?.());
 }
 .beauty .custom-preset .preset-del:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
 .beauty .preset-save-trigger { border-style: dashed; }
+.beauty .preset { padding-inline: 7px; }
 .beauty .preset-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .beauty .preset-form input {
   width: 170px; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
   background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 12px;
 }
 .beauty .preset-err { color: var(--danger); font-size: 12px; }
-.beauty-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); }
+.beauty-sliders { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; margin: 4px 0; }
 .beauty .slider { display: grid; grid-template-columns: 48px minmax(0, 1fr) 28px; align-items: center; gap: var(--space-2); }
 .beauty .slider .name { color: var(--text-secondary); font-size: 12px; }
 .beauty .slider .value { color: var(--text-muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
-.beauty input[type='range'] { width: 100%; accent-color: var(--accent); cursor: pointer; }
-.beauty input[type='range']:disabled { cursor: default; }
-.beauty .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.beauty input[type='range'] { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.beauty input[type='range']:disabled { cursor: default; opacity: 0.58; }
+@media (forced-colors: none) {
+  .beauty input[type='range'] { appearance: none; height: 20px; background: transparent; }
+  .beauty input[type='range']::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) var(--amount), var(--bg-surface-active) var(--amount));
+  }
+  .beauty input[type='range']::-webkit-slider-thumb {
+    appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: white;
+    transition: box-shadow var(--transition-fast);
+  }
+  .beauty input[type='range']:enabled:hover::-webkit-slider-thumb { box-shadow: 0 0 0 5px #ffffff20; }
+}
+.beauty .filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
 .beauty .filter {
   display: inline-flex; flex-direction: column; align-items: center; gap: 4px;
-  width: 60px; padding: 4px 4px 5px;
+  padding: 3px 3px 5px;
 }
 .beauty .filter-thumb {
-  display: block; width: 48px; height: 48px; border-radius: var(--radius-xs);
+  display: block; width: 100%; height: 48px; border-radius: var(--radius-xs);
   object-fit: cover; background: var(--bg-elevated);
 }
 .beauty .filter-name { font-size: 11px; line-height: 1.2; }
 .beauty .filter.on { border-color: var(--accent-border); background: var(--bg-surface-active); color: var(--text-primary); }
 .beauty .strength { max-width: 360px; }
-@media (max-width: 720px) {
-  .beauty-sliders { grid-template-columns: 1fr; }
-}
+.beauty-actions button { flex: 1 0 auto; }
 </style>

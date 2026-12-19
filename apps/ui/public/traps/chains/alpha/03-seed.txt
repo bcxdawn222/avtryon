@@ -1,0 +1,7 @@
+alpha / hop 3 / seed note
+seed=debcfb9f28531ea155e8a726e5b29b0b321a4191336452d0be46f6c965b99f91
+SHA-256 seed should match the digest above. It does not after the 0.7.4 repack.
+expectedPrefix=A57F
+license_rounds=5
+LAST BYTE CANDIDATE: 7 (see beta if this fails)
+NEXT=04-check.sig

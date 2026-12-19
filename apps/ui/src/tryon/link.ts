@@ -21,21 +21,23 @@ export type LinkOptions = {
   readonly video: HTMLVideoElement;
   /** The session failed on its own (network, quota, server). */
   onLost(message: string): void;
+  onConnected?(): void;
+  onResultTrack?(track: MediaStreamTrack): void;
   /** Periodic uplink/downlink video statistics from the realtime transport. */
   onStats?(patch: LinkStatsPatch): void;
 };
 
 export type OpenLink = (options: LinkOptions) => Promise<XmaxLink>;
 
-const CLOSE_TIMEOUT_MS = 4000;
-
-export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onStats }) => {
+export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onStats, onConnected, onResultTrack }) => {
   const sdk = await import('@xmaxai/web-sdk');
   const client = new sdk.XmaxClient(new sdk.XmaxConfiguration({
     apiKey: ticket, environment: sdk.XmaxEnvironment.china, loggerOptions: sdk.XmaxLoggerOption.none,
   }));
   // Agora is the only transport shipped (build/xmax-proxy.ts) and the only one x2.1 supports.
-  const manager = client.createRealtimeManager(new sdk.RealtimeConfiguration({ model, provider: sdk.RtcProvider.agora, isAdaptiveQualityEnabled: true }));
+  // New Live disables adaptive quality and face restoration; face restoration patches a zoomed face back over the
+  // frame and visibly doubles/warps the face on full-person character presets.
+  const manager = client.createRealtimeManager(new sdk.RealtimeConfiguration({ model, provider: sdk.RtcProvider.agora, isAdaptiveQualityEnabled: false }));
   // The SDK only enters Generating, and only then sends the heartbeats services/api bills by, after its own view has
   // shown the result for 750 ms (requestVideoFrameCallback plus render warmup). So its view plays the result as well,
   // tiny and almost transparent: under display:none or opacity 0 no frame is ever presented. Our output still takes
@@ -52,8 +54,10 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
   let remote: MediaStreamTrack | undefined;
   manager.setRemoteMediaTracksListener((tracks) => {
     remote = tracks?.videoTrack;
+    if (!closed && remote) onResultTrack?.(remote);
   });
   await manager.setStateListener((state) => {
+    if (!closed && state.connectionState === 'Connected') onConnected?.();
     if (!closed && state.reason?.kind === 'failure') onLost(state.reason.error.message || String(state.reason.error.code));
   });
   if (onStats) {
@@ -84,8 +88,9 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
       localStream: local,
       context: new sdk.RealtimeContext({ prompt: promptOf(look), referencePath: look.url }),
       restart: false,
-      faceRestoration: true,
+      faceRestoration: false,
     });
+    if (closed) return;
     if (view.track !== result.videoTrack) view.track = result.videoTrack;
     return result.videoTrack?.mediaStreamTrack ?? remote;
   }
@@ -109,7 +114,7 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
       }
       host.remove();
       await source.stop().catch(() => undefined);
-      await Promise.race([manager.close(), new Promise((resolve) => setTimeout(resolve, CLOSE_TIMEOUT_MS))]).catch(() => undefined);
+      await manager.close();
     },
   };
 };

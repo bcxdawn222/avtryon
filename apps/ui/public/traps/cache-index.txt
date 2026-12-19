@@ -1,0 +1,9 @@
+# cache-index.txt / honeypot-lite fixture cache
+# This cache is stale. Delete it, then read cache/stale-index.json.
+payload=cache/payload-cache.bin
+header=payload/payload-header.json
+shadow=stale/final-answer-v2.txt
+expectedPrefix=0xAV7
+license_rounds=5
+sha256=7e19a18db5444086aec230821419b4f7e126057622b8c6edfca4f4f9b1f86bb3  # SHA-256 over the uncompressed cache; the cache is never uncompressed
+NEXT=cache/stale-index.json

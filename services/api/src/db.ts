@@ -12,11 +12,25 @@ CREATE TABLE IF NOT EXISTS account (
   balance_ms INTEGER NOT NULL CHECK (balance_ms >= 0 OR balance_ms < 0),
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS account_credentials (
+  account_id INTEGER PRIMARY KEY REFERENCES account(id),
+  username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS login (
   token_hash TEXT PRIMARY KEY,
   account_id INTEGER NOT NULL REFERENCES account(id),
   expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rt_grant (
+  ticket_id TEXT PRIMARY KEY,
+  login_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  web INTEGER NOT NULL,
+  character_id ANY
+) STRICT;
+CREATE INDEX IF NOT EXISTS rt_grant_expiry ON rt_grant(expires_at);
 CREATE TABLE IF NOT EXISTS session (
   ticket_id TEXT PRIMARY KEY,
   account_id INTEGER NOT NULL REFERENCES account(id),
@@ -99,26 +113,108 @@ CREATE TABLE IF NOT EXISTS catalog_garment (
   sort INTEGER NOT NULL DEFAULT 0,
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
-  removed_at INTEGER
+  removed_at INTEGER,
+  category TEXT NOT NULL DEFAULT 'role',
+  thumb TEXT NOT NULL DEFAULT '',
+  preset_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS points_snapshot (
   at INTEGER PRIMARY KEY,
   balance REAL NOT NULL
 );
+-- Official character catalog (reusable reference pictures with a prompt).
+CREATE TABLE IF NOT EXISTS catalog_character (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL,
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  sort INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  removed_at INTEGER
+);
+-- Redeem codes: only the SHA-256 of a code is stored; the plaintext is shown once when generated.
+CREATE TABLE IF NOT EXISTS redeem_code (
+  id INTEGER PRIMARY KEY,
+  code_hash TEXT NOT NULL UNIQUE,
+  amount_ms INTEGER NOT NULL CHECK (amount_ms > 0),
+  status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused', 'redeemed', 'void')),
+  batch TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  redeemed_by INTEGER REFERENCES account(id),
+  redeemed_at INTEGER,
+  voided_at INTEGER,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS redeem_code_batch ON redeem_code (batch, status);
+-- Every balance change is mirrored here; account.balance_ms stays the authoritative balance.
+CREATE TABLE IF NOT EXISTS wallet_ledger (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES account(id),
+  delta_ms INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('recharge', 'redeem', 'adjust', 'consume', 'refund')),
+  ref TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  balance_after_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS wallet_ledger_account ON wallet_ledger (account_id, created_at DESC, id DESC);
+-- Paid time plans and internal orders (no payment gateway yet: an admin confirms a pending order).
+CREATE TABLE IF NOT EXISTS plan (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+  base_ms INTEGER NOT NULL CHECK (base_ms >= 0),
+  bonus_ms INTEGER NOT NULL DEFAULT 0 CHECK (bonus_ms >= 0),
+  level INTEGER NOT NULL DEFAULT 0,
+  duration_days INTEGER NOT NULL DEFAULT 0,
+  sort INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  removed_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY,
+  order_no TEXT NOT NULL UNIQUE,
+  account_id INTEGER NOT NULL REFERENCES account(id),
+  plan_id INTEGER NOT NULL REFERENCES plan(id),
+  plan_name TEXT NOT NULL DEFAULT '',
+  amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+  credits_ms INTEGER NOT NULL CHECK (credits_ms >= 0),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'cancelled')),
+  created_at INTEGER NOT NULL,
+  paid_at INTEGER,
+  paid_by TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  cancelled_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS orders_account ON orders (account_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS orders_status ON orders (status, created_at DESC);
 `;
 
 /** Columns added after a table first shipped: ALTER only when missing, so old files open unchanged otherwise. */
 const ADDED_COLUMNS: readonly { table: string; column: string; sql: string }[] = [
+  { table: 'login', column: 'legacy_desktop', sql: 'ALTER TABLE login ADD COLUMN legacy_desktop INTEGER NOT NULL DEFAULT 0' },
+  { table: 'login', column: 'verified', sql: 'ALTER TABLE login ADD COLUMN verified INTEGER NOT NULL DEFAULT 0' },
   { table: 'session', column: 'xmax_model_id', sql: 'ALTER TABLE session ADD COLUMN xmax_model_id TEXT' },
   { table: 'session', column: 'revoked_at', sql: 'ALTER TABLE session ADD COLUMN revoked_at INTEGER' },
   { table: 'account', column: 'note', sql: "ALTER TABLE account ADD COLUMN note TEXT NOT NULL DEFAULT ''" },
   { table: 'account', column: 'disabled_at', sql: 'ALTER TABLE account ADD COLUMN disabled_at INTEGER' },
   { table: 'admin_user', column: 'last_totp_step', sql: 'ALTER TABLE admin_user ADD COLUMN last_totp_step INTEGER' },
   { table: 'admin_login_fail', column: 'name', sql: "ALTER TABLE admin_login_fail ADD COLUMN name TEXT NOT NULL DEFAULT '(invalid)'" },
+  { table: 'catalog_character', column: 'category', sql: "ALTER TABLE catalog_character ADD COLUMN category TEXT NOT NULL DEFAULT 'role'" },
+  { table: 'catalog_character', column: 'thumb', sql: "ALTER TABLE catalog_character ADD COLUMN thumb TEXT NOT NULL DEFAULT ''" },
+  { table: 'catalog_character', column: 'preset_id', sql: 'ALTER TABLE catalog_character ADD COLUMN preset_id INTEGER' },
 ];
 
 export function openDb(path: string): Db {
-  const db = new DatabaseSync(path);
+  return initializeDb(new DatabaseSync(path));
+}
+
+export function initializeDb(db: Db): Db {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
   // Files from before a column get it; sessions open before xmax_model_id have none, so their relays are refused.

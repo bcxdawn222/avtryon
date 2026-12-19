@@ -1,44 +1,49 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import CharacterUpload from './CharacterUpload.vue';
+import LoginDialog from './LoginDialog.vue';
 import GarmentUpload from './GarmentUpload.vue';
-import { api, type Character, type Garment } from './api';
+import { api, type CatalogCharacter, type Character, type Garment } from './api';
 import {
-  added, addedGarment, characters, choose, chosen, garments, me, mineLook, problem, refresh, remove, removeGarment, signIn, signOut, updateGarment,
+  added, addedGarment, catalogCharacters, characters, choose, chosen, garments, me, mineLook, officialLook, problem, refresh, remove, removeGarment, signOut, updateGarment,
 } from './library';
 import { garmentLook, type Look } from './look';
-
-// Left column, after New Live's material library: sign-in, one tab per kind of look, and local upload.
+import { PRESET_CATEGORIES } from './preset-categories';
 
 type Tab = 'garments' | 'library' | 'mine';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'garments', label: '换衣服' },
-  { id: 'library', label: '换角色' },
+  { id: 'library', label: '官方素材' },
   { id: 'mine', label: '我上传的' },
 ];
 const EMPTY: Record<Tab, string> = {
   garments: '还没有可换的衣服。',
-  library: '素材准备中：原创形象和我们自己生成的虚构人物登记后会放在这里。',
+  library: '还没有官方素材，稍后再刷新。',
   mine: '还没有上传。点下面的「本地上传」，每张图确认后才会上传。',
 };
 
-const tab = ref<Tab>('garments');
-const code = ref('');
+const tab = ref<Tab>('library');
+const category = ref('all');
 const uploading = ref<'garment' | 'character' | null>(null);
 const editingId = ref<string | null>(null);
 const editingName = ref('');
 const savingName = ref(false);
-const minutesLeft = computed(() => (me.value ? Math.max(0, Math.floor(me.value.balanceMs / 60_000)) : 0));
-const shown = computed<{ look: Look; character?: Character; garment?: Garment }[]>(() => {
+const timeLeft = computed(() => {
+  const ms = Math.max(0, me.value?.balanceMs ?? 0);
+  return ms > 0 && ms < 60_000 ? `${Math.ceil(ms / 1000)} 秒` : `${Math.floor(ms / 60_000)} 分钟`;
+});
+const categories = computed(() => [
+  { id: 'all', label: '全部' },
+  ...PRESET_CATEGORIES.filter((c) => catalogCharacters.value.some((x) => (x.category || 'role') === c.id)),
+]);
+const shown = computed<{ look: Look; character?: Character | CatalogCharacter; garment?: Garment; official?: boolean }[]>(() => {
   if (tab.value === 'garments') return garments.value.map((g) => ({ look: garmentLook(g), garment: g }));
   if (tab.value === 'mine') return characters.value.map((c) => ({ look: mineLook(c), character: c }));
+  if (tab.value === 'library') return catalogCharacters.value
+    .filter((c) => category.value === 'all' || (c.category || 'role') === category.value)
+    .map((c) => ({ look: officialLook(c), character: c, official: true }));
   return [];
 });
-
-async function login(): Promise<void> {
-  await signIn(code.value);
-  if (api.signedIn.value) code.value = '';
-}
 
 function openUpload(): void {
   if (tab.value === 'garments') uploading.value = 'garment';
@@ -90,23 +95,28 @@ async function saveRename(g: Garment): Promise<void> {
   }
 }
 
-onMounted(refresh);
+onMounted(() => { if (__API_BASE__ !== '/avtryon/api') void refresh(); });
 </script>
 
 <template>
-  <aside class="library">
+  <aside class="library" aria-label="素材库">
+    <header class="library-head">
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+        <path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5" />
+      </svg>
+      素材库
+      <span v-if="api.signedIn.value">{{ shown.length }} 项</span>
+    </header>
     <div class="account">
-      <form v-if="!api.signedIn.value" @submit.prevent="login">
-        <input v-model="code" aria-label="邀请码" placeholder="输入邀请码登录" autocomplete="off" />
-        <button class="primary" type="submit" :disabled="code.trim().length < 8">登录</button>
-      </form>
+      <LoginDialog v-if="!api.signedIn.value" />
       <template v-else>
         <div class="who">
           <svg class="ui-icon who-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="8" r="4" />
             <path d="M5 20a7 7 0 0 1 14 0" />
           </svg>
-          <span>{{ me ? `${me.name} · 剩余 ${minutesLeft} 分钟` : '已登录' }}</span>
+          <span :title="me?.name">{{ me?.name ?? '已登录' }}</span>
+          <small v-if="me">剩余 {{ timeLeft }}</small>
         </div>
         <button class="link" type="button" @click="signOut">退出登录</button>
       </template>
@@ -115,6 +125,9 @@ onMounted(refresh);
       <button v-for="t in TABS" :key="t.id" role="tab" type="button" :aria-selected="tab === t.id" :class="{ on: tab === t.id }" @click="tab = t.id; cancelRename()">
         {{ t.label }}
       </button>
+    </div>
+    <div v-if="tab === 'library'" class="categories" role="tablist" aria-label="官方素材分类">
+      <button v-for="c in categories" :key="c.id" type="button" :class="{ on: category === c.id }" @click="category = c.id">{{ c.label }}</button>
     </div>
     <div class="looks" role="tabpanel">
       <div v-if="!api.signedIn.value" class="empty-state">
@@ -130,7 +143,7 @@ onMounted(refresh);
         <div v-for="item in shown" :key="item.look.key" class="look" :class="{ on: chosen?.key === item.look.key }">
           <button class="look-pick" type="button" :aria-pressed="chosen?.key === item.look.key" @click="choose(item.look)">
             <span class="look-thumb">
-              <img :src="item.look.url" alt="" />
+              <img :src="(item.look.kind === 'character' && item.look.thumb) || item.look.url" loading="lazy" alt="" />
               <span v-if="chosen?.key === item.look.key" class="look-check" aria-hidden="true">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
@@ -139,7 +152,7 @@ onMounted(refresh);
             </span>
             <span class="look-name" :title="item.look.name">{{ item.look.name }}</span>
           </button>
-          <button v-if="item.character" class="look-remove" type="button" :aria-label="`删除${item.look.name}`" @click="drop(item.character)">删除</button>
+          <button v-if="item.character && !item.official" class="look-remove" type="button" :aria-label="`删除${item.look.name}`" @click="drop(item.character as Character)">删除</button>
           <template v-else-if="item.garment?.mine">
             <button class="look-remove" type="button" :aria-label="`删除${item.look.name}`" @click="dropGarment(item.garment)">删除</button>
             <button class="look-rename" type="button" :aria-label="`改名${item.look.name}`" @click="startRename(item.garment)">改名</button>
@@ -196,14 +209,21 @@ onMounted(refresh);
 .library {
   display: flex;
   flex-direction: column;
-  min-height: 580px;
-  max-height: calc(100vh - 110px);
-  padding: var(--space-4);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  min-height: 0;
+  padding: 14px 12px;
+  border-radius: var(--panel-radius);
   background: var(--bg-panel);
-  box-shadow: var(--shadow-panel);
 }
+.library-head { display: flex; align-items: center; gap: 8px; padding: 0 3px 12px; font-size: 14px; font-weight: 600; }
+.library-head span { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.library .who span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.library .who small { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
+.library .account:has(.who) { order: 1; margin: 8px 0 -5px; padding: 0; border: 0; }
+.library .account .link { white-space: nowrap; }
+.library .looks:has(.empty-state) { align-content: safe center; }
+.library > footer .secondary:hover svg { transform: translateY(-2px); }
+.library > footer .secondary:last-child:hover svg { transform: rotate(55deg); }
+.library > footer svg { transition: transform 200ms ease; }
 
 .library > .account button,
 .library > footer button {
@@ -211,7 +231,7 @@ onMounted(refresh);
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
@@ -219,7 +239,6 @@ onMounted(refresh);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
 }
 
 .library > .account button:hover:not(:disabled),
@@ -243,7 +262,7 @@ onMounted(refresh);
 .library > footer button.secondary {
   background: var(--bg-surface);
   border-color: var(--border-subtle);
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .library > footer button.secondary:hover:not(:disabled) {
@@ -284,37 +303,6 @@ onMounted(refresh);
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.library .account form {
-  display: flex;
-  gap: var(--space-2);
-  width: 100%;
-}
-
-.library .account input {
-  flex: 1;
-  min-width: 0;
-  padding: 7px 11px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-app);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 13px;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-
-.library .account input::placeholder {
-  color: var(--text-muted);
-}
-
-.library .account input:hover {
-  border-color: var(--border-strong);
-}
-
-.library .account input:focus {
-  border-color: var(--accent);
-}
-
 .library .who {
   display: inline-flex;
   align-items: center;
@@ -332,21 +320,33 @@ onMounted(refresh);
 .library .tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 3px;
+  position: relative;
   padding: 3px;
   margin-bottom: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--bg-app);
+  border-radius: var(--radius-pill);
+  background: #151518;
+  box-shadow: inset 0 1px 3px #0006;
   border: 1px solid var(--border-subtle);
 }
 
+.library .tabs::before {
+  content: ''; position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 3);
+  border-radius: inherit; background: var(--glass-face), #45454b; box-shadow: var(--glass-rim);
+  transition: transform 310ms cubic-bezier(.3, 1.12, .4, 1);
+}
+.library .tabs:has(:nth-child(2).on)::before { transform: translateX(100%); }
+.library .tabs:has(:nth-child(3).on)::before { transform: translateX(200%); }
+.library .categories { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 8px; }
+.library .categories button { padding: 2px 7px; border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer; }
+.library .categories button.on { border-color: var(--accent); color: var(--accent); }
 .library .tabs button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 6px 4px;
   border: 1px solid transparent;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: inherit;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -361,19 +361,18 @@ onMounted(refresh);
 }
 
 .library .tabs button.on {
-  border-color: var(--border-default);
-  background: var(--bg-surface-active);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: none;
 }
 
 .library .looks {
   flex: 1;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  grid-auto-rows: max-content;
   align-content: start;
+  align-items: start;
   overflow-y: auto;
   padding: 2px 2px 4px;
 }
@@ -385,7 +384,7 @@ onMounted(refresh);
   align-items: center;
   justify-content: center;
   gap: var(--space-3);
-  padding: 48px var(--space-4);
+  padding: 12px;
   text-align: center;
 }
 
@@ -414,28 +413,25 @@ onMounted(refresh);
 
 .library .look {
   position: relative;
-  border: 1.5px solid var(--border-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   overflow: hidden;
-  transition: border-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .library .look:hover {
   border-color: var(--border-strong);
-  box-shadow: none;
 }
 
 .library .look.on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--highlight);
+  box-shadow: 0 0 0 1px var(--highlight);
 }
 
 .library .look-pick {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
+  display: block;
+  position: relative;
   width: 100%;
   padding: 0;
   border: 0;
@@ -473,7 +469,7 @@ onMounted(refresh);
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 220ms ease;
+  transition: transform 300ms ease;
 }
 
 .library .look:hover .look-thumb img {
@@ -490,31 +486,18 @@ onMounted(refresh);
   width: 22px;
   height: 22px;
   border-radius: var(--radius-pill);
-  background: var(--primary-bg);
+  background: var(--highlight);
   color: var(--primary-text);
-  box-shadow: none;
+  animation: select-look 220ms ease-out;
 }
-
-.library .look-check svg {
-  width: 13px;
-  height: 13px;
+@keyframes select-look {
+  from { opacity: 0; transform: scale(0.6); }
+  65% { transform: scale(1.1); }
 }
-
+.library .look-check svg { width: 13px; height: 13px; }
 .library .look-name {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  padding: 7px 8px;
-  min-height: 48px;
-  line-height: 1.4;
-  color: var(--text-primary);
-  background: var(--bg-surface);
-}
-
-.library .look.on .look-name {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+  position: absolute; inset: auto 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 26px 9px 8px; color: white; background: linear-gradient(transparent, #000c); text-shadow: 0 1px 4px #000;
 }
 
 .library .look-remove,
@@ -557,7 +540,7 @@ onMounted(refresh);
 
 .library footer button {
   flex: 1;
-  padding: 8px 10px;
+  padding: 8px 4px;
 }
 
 .library .muted {

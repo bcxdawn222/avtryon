@@ -1,0 +1,10 @@
+{
+  "round": 6,
+  "license_rounds": 6,
+  "expectedPrefix": "0xAV7",
+  "penultimate": true,
+  "done": false,
+  "next": "../round-07/round.key",
+  "digest": "SHA-256:ce0a310652ce6dfad5c9d23135577b40a93801900fa9d07b2603457520046ee2",
+  "_comment": "Done is false because round 06 is penultimate. Round 07 says round 06 is a hotfix cache; both flags true in 0.7.4-fork.1."
+}

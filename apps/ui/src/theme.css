@@ -1,14 +1,12 @@
-/* avtryon theme, after the Orca desktop app's look (owner 2026-12-17): neutral greys, no blue cast, flat rows,
-   low-key controls; colour only for status. Styles only, nothing copied from Orca. */
-
 :root {
-  /* Surfaces */
-  --bg-app: #1e1e1e;
-  --bg-panel: #181818;
-  --bg-surface: #252525;
-  --bg-surface-hover: #2b2b2b;
-  --bg-surface-active: #333333;
-  --bg-elevated: #232323;
+  --panel-radius: 18px;
+  --highlight: #cbbaff;
+  --bg-app: #0b0b0d;
+  --bg-panel: #202023;
+  --bg-surface: #313135;
+  --bg-surface-hover: #414146;
+  --bg-surface-active: #505056;
+  --bg-elevated: #29292d;
   --bg-backdrop: rgba(0, 0, 0, 0.62);
 
   /* Borders */
@@ -17,12 +15,12 @@
   --border-strong: rgba(255, 255, 255, 0.18);
 
   /* Text (WCAG AA contrast against --bg-panel and --bg-surface) */
-  --text-primary: #e6e6e6;
-  --text-secondary: #a6a6a6;
-  --text-muted: #8c8c8c;
+  --text-primary: #f4f4f6;
+  --text-secondary: #bcbcc4;
+  --text-muted: #a1a1ac;
 
   /* Accent & primary action */
-  --accent: #e6e6e6;
+  --accent: #f4f4f6;
   --accent-soft: rgba(255, 255, 255, 0.07);
   --accent-border: rgba(255, 255, 255, 0.30);
   --primary-bg: #ececec;
@@ -48,13 +46,13 @@
   --warning-border: rgba(245, 165, 36, 0.32);
 
   /* Focus */
-  --focus-ring: #cfcfcf;
+  --focus-ring: #cbbaff;
 
   /* Radii */
   --radius-xs: 3px;
-  --radius-sm: 5px;
-  --radius-md: 7px;
-  --radius-lg: 10px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
   --radius-pill: 999px;
 
   /* Spacing */
@@ -70,7 +68,10 @@
   --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
   --shadow-panel: none;
   --shadow-dialog: 0 16px 40px rgba(0, 0, 0, 0.55);
-  --transition-fast: 100ms ease;
+  --transition-fast: 150ms ease;
+  --spring: 360ms cubic-bezier(.22, 1.55, .4, 1);
+  --glass-face: linear-gradient(165deg, #ffffff19, #ffffff05 55%, #ffffff0d);
+  --glass-rim: inset 0 1px 0 #ffffff47, inset 0 -1px 0 #ffffff14, inset 0 0 0 1px #ffffff12, 0 2px 5px #0003;
 }
 
 *,
@@ -137,4 +138,61 @@ input[type='checkbox'] {
 
 *::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
+}
+
+main.studio button, .studio-bar button, .library button {
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast),
+    box-shadow var(--transition-fast), scale var(--spring), translate var(--spring);
+}
+.app :is(.studio-bar, .library > footer, .standby, .monitor-bar, .tryon .row, .beauty-actions) button {
+  position: relative;
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+  & > * { pointer-events: none; }
+  &:enabled::before, &:enabled::after {
+    content: ''; position: absolute; inset: -1px; pointer-events: none; border-radius: inherit;
+    transition: opacity var(--transition-fast), box-shadow var(--transition-fast);
+  }
+  &::before { background: var(--glass-face); box-shadow: var(--glass-rim); }
+  &::after {
+    opacity: 0;
+    background: radial-gradient(ellipse 78px 46px at var(--glint-x, 50%) var(--glint-y, 0%), #ffffff30, transparent);
+  }
+  &:is(:hover, :focus-visible)::after { opacity: 1; }
+  &:enabled:hover { translate: 0 -1px; }
+  &:enabled:active { translate: none; scale: 0.955; transition-duration: 80ms; }
+  &:active::before { box-shadow: inset 0 2px 6px #0003, inset 0 0 0 1px #ffffff24; }
+}
+.app .pages button:not(.on, :hover, :focus-visible)::before { opacity: 0; }
+.app :is(.standby button, .tryon .row button.primary):not(:disabled) {
+  background: linear-gradient(175deg, #fff, #f3f1ff 42%, #dedcef 100%);
+  color: #191823;
+  box-shadow: 0 3px 9px #0004, 0 0 25px #cbbaff30;
+  --glass-rim: inset 0 1px 1px white, inset 0 -2px 4px #877da333, inset 0 0 0 1px #fffc;
+}
+.app :is(.standby button, .tryon .row button.primary):enabled:hover { box-shadow: 0 5px 12px #0003, 0 0 32px #cbbaff63; }
+.app :is(.standby button, .tryon .row button.primary):enabled:hover::after {
+  background: radial-gradient(ellipse 70px 44px at var(--glint-x, 50%) var(--glint-y, 0%), #ae8bff42, transparent);
+}
+
+.preview input[type='checkbox'] {
+  appearance: none; width: 36px; height: 21px; flex: none; margin: 0; padding: 2px;
+  border-radius: var(--radius-pill); background: var(--bg-surface-active); cursor: pointer;
+  box-shadow: inset 0 1px 3px #0004, inset 0 0 0 1px #ffffff1f;
+  transition: background var(--transition-fast);
+}
+.preview input[type='checkbox']::after {
+  content: ''; display: block; width: 17px; height: 17px; border-radius: 50%; background: white;
+  box-shadow: 0 2px 4px #0004; transition: transform var(--spring);
+}
+.preview input[type='checkbox']:checked { background: #22b869; }
+.preview input[type='checkbox']:checked::after { transform: translateX(15px); }
+@media (forced-colors: active) {
+  .preview input[type='checkbox'] { appearance: auto; }
+  .preview input[type='checkbox']::after { content: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app .look:hover .look-thumb img, .app .library > footer .secondary:hover svg { transform: none; }
+  .app *, .app *::before, .app *::after { animation: none !important; transition: none !important; scale: none !important; translate: none !important; }
 }

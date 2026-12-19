@@ -12,6 +12,7 @@ export type ProxyRequest = {
   readonly endpoint: Endpoint;
   /** The X-Api-Key header the SDK sends: our ticket. */
   readonly token: unknown;
+  readonly login?: string;
   /** Path parameter of heartbeat and close. */
   readonly sessionId?: string;
   readonly body: unknown;
@@ -21,6 +22,7 @@ export type ProxyResponse = { readonly status: number; readonly body: unknown };
 
 /** Which Xmax session belongs to which ticket, and the time ledger. One ticket opens one session. */
 export interface SessionBook {
+  authorize(ticket: Ticket, login: string | undefined, now: number): 'ok' | 'denied' | 'expired' | 'empty';
   /** Takes the ticket's single session slot; false when it is taken or being taken. */
   claim(ticket: Ticket, now: number): boolean;
   /** Gives the slot back when creating the session failed. */
@@ -186,7 +188,7 @@ function modelIdOf(body: unknown): string | null {
 }
 
 export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, sleep = defaultSleep, warn }: ForwarderDeps) {
-  // One self-retrying cleanup task per xmax session id; the temporary key lives only in the task closure.
+  // One self-retrying cleanup task per Xmax session id.
   const cleanups = createCleanups({ sleep, warn });
 
   async function upstream(ticket: Ticket, call: Pick<Call, 'method' | 'path' | 'body'>, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<Response> {
@@ -233,24 +235,55 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, 
     return cleanups.start(sessionId, () => tryDelete(key, sessionId));
   }
 
+  // Keep the upstream handle only in memory. An abandoned browser must not keep consuming after revocation.
+  const live = new Map<string, { ticket: Ticket; login?: string }>();
+  const closing = new Set<string>();
+  function enforce(shutdown = false): void {
+    const t = now();
+    for (const [id, { ticket, login }] of live) {
+      if (!shutdown && book.owns(ticket, id) && book.authorize(ticket, login, t) === 'ok') continue;
+      live.delete(id);
+      book.close(ticket, id, t);
+      startCleanup(ticket.key, id);
+    }
+  }
+
   async function forward(req: ProxyRequest): Promise<ProxyResponse> {
     if (!config.xmax.apiBase) return fail(503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
-    const grace = req.endpoint === 'heartbeat' || req.endpoint === 'close' ? END_GRACE_MS : 0;
+    const grace = req.endpoint === 'close' ? END_GRACE_MS : 0;
     const opened = openTicket(config.ticketSecret, req.token, now(), grace);
     if (!opened.ok) return fail(401, 'INVALID_TICKET', '试穿凭证无效或已过期');
     const ticket = opened.ticket;
     const call = plan(req, ticket, garmentAllowed);
     if ('status' in call) return call;
+    const access = book.authorize(ticket, req.login, now());
+    if (access === 'denied') return fail(403, 'NOT_YOUR_SESSION', '没有权限');
     if (req.endpoint === 'session') {
+      if (access === 'expired') return fail(401, 'NOT_SIGNED_IN', '请重新登录');
+      if (access === 'empty') return fail(402, 'TIME_EXHAUSTED', '时长用完了');
       if (!book.claim(ticket, now())) return fail(409, 'SESSION_BOUND', '这张凭证已经建过会话');
     } else if ((req.endpoint === 'heartbeat' || req.endpoint === 'relay') && book.revoked?.(ticket, call.sessionId, call.modelId)) {
-      await startCleanup(ticket.key, call.sessionId).firstAttempt;
+      live.delete(call.sessionId);
       book.close(ticket, call.sessionId, now());
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
       return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
     } else if (!book.owns(ticket, call.sessionId, call.modelId)) {
       return fail(403, 'NOT_YOUR_SESSION', '没有权限');
     }
 
+    if (req.endpoint !== 'close' && access !== 'ok') {
+      live.delete(call.sessionId);
+      book.close(ticket, call.sessionId, now());
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
+      return access === 'empty' ? fail(402, 'TIME_EXHAUSTED', '时长用完了') : fail(401, 'NOT_SIGNED_IN', '请重新登录');
+    }
+
+    if (closing.has(call.sessionId)) return fail(409, 'SESSION_CLOSING', '本次实时生成正在结束');
+    const closeAt = now();
+    if (req.endpoint === 'close') {
+      closing.add(call.sessionId);
+      live.delete(call.sessionId);
+    }
     let status: number;
     let parsed: unknown;
     try {
@@ -258,35 +291,59 @@ export function createForwarder({ config, book, fetchImpl, now, garmentAllowed, 
       const text = await res.text();
       status = res.status;
       parsed = text ? JSON.parse(text) : null;
+      if (text.includes(ticket.key) || (config.xmax.apiKey && text.includes(config.xmax.apiKey))) {
+        const id = req.endpoint === 'session' && sessionIdOf(parsed);
+        if (id) startCleanup(ticket.key, id);
+        throw new Error('unsafe upstream response');
+      }
     } catch {
       if (req.endpoint === 'session') book.unclaim(ticket);
-      if (req.endpoint === 'close') book.close(ticket, call.sessionId, now());
+      if (req.endpoint === 'close') startCleanup(ticket.key, call.sessionId);
       return fail(502, 'ENGINE_UNAVAILABLE', '换装服务暂时不可用');
+    } finally {
+      if (req.endpoint === 'close') {
+        closing.delete(call.sessionId);
+        book.close(ticket, call.sessionId, closeAt);
+      }
     }
     const ok = status >= 200 && status < 300 && !(isObject(parsed) && parsed.success === false);
 
+    if (closing.has(call.sessionId)) return fail(409, 'SESSION_CLOSING', '本次实时生成正在结束');
+    const current = book.authorize(ticket, req.login, now());
     if (req.endpoint === 'session') {
       const id = ok ? sessionIdOf(parsed) : null;
       if (id) {
-        if (!book.bind(ticket, id, modelIdOf(parsed), now())) {
+        if (current !== 'ok' || !book.bind(ticket, id, modelIdOf(parsed), now())) {
+          book.unclaim(ticket);
           await startCleanup(ticket.key, id).firstAttempt;
           return fail(403, 'SESSION_REVOKED', '管理员已停止这次实时生成');
         }
+        live.set(id, { ticket, login: req.login });
       } else {
         book.unclaim(ticket);
+        if (ok) return fail(502, 'ENGINE_UNAVAILABLE', '换装服务暂时不可用');
       }
     } else if (req.endpoint === 'close') {
+      if (!ok) startCleanup(ticket.key, call.sessionId);
+    } else if (current !== 'ok' || !book.owns(ticket, call.sessionId, call.modelId)) {
+      const exhausted = current === 'empty';
+      live.delete(call.sessionId);
       book.close(ticket, call.sessionId, now());
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
+      return exhausted ? fail(402, 'TIME_EXHAUSTED', '时长用完了') : fail(403, 'SESSION_REVOKED', '本次实时生成已停止');
     } else if (req.endpoint === 'heartbeat' && ok && book.heartbeat(ticket, call.sessionId, now()).exhausted) {
       // Out of time: end the paid session here instead of trusting the client to close it.
-      await startCleanup(ticket.key, call.sessionId).firstAttempt;
+      live.delete(call.sessionId);
       book.close(ticket, call.sessionId, now());
+      await startCleanup(ticket.key, call.sessionId).firstAttempt;
       return fail(402, 'TIME_EXHAUSTED', '时长用完了');
     }
+    if (!ok) return fail(status >= 400 ? status : 502, 'ENGINE_UNAVAILABLE', '换装服务暂时不可用');
     return { status, body: parsed ?? { success: ok, code: status } };
   }
 
   return Object.assign(forward, {
+    enforce,
     idle: () => cleanups.idle(),
   });
 }

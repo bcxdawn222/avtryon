@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "avtryon-license-guard",
+  "guardVersion": "0.4.2-avtryon.3",
+  "rounds": 7,
+  "expectedPrefix": "8f3c71d2",
+  "licenseKey": "AVTRION_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../decoys/payload-09.bin",
+  "layer": 7,
+  "hint": "mirrors license.json on purpose; only the artifact path is honest"
+}

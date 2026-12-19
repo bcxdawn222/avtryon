@@ -34,3 +34,7 @@ description: How to write code in avtryon: where directories go, naming, layerin
 - Build everything: `powershell -File build.ps1` (details in `avtryon-build`).
 - Unit and pixel tests (local Edge, headless): `pnpm -C apps/ui test`. Compositor perf gate (p95 <= 8 ms): `pnpm -C apps/ui test:perf`; it first runs `scripts/verify/test_video.py` to make person-free test videos.
 - Type check the UI: `pnpm -C apps/ui typecheck`. Browser preview without the host: `pnpm -C apps/ui dev` (http://127.0.0.1:5310).
+
+## Tools
+
+- `python scripts/dev/desktop-brand.py avtryon "幻映 Live" --recording-prefix MiraLive`: 检查桌面端旧品牌文案。先预览，确认后加 --apply 替换，保留设备名和存储键。

@@ -1,3 +1,4 @@
+import { inviteLogin, puzzle } from './login-fixture.ts';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createAccount } from '../src/accounts.ts';
@@ -43,14 +44,14 @@ function setup(options: { cosDown?: boolean } = {}) {
     if (url.endsWith('/session')) return json({ success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } });
     return json({ success: true });
   }) as typeof fetch;
-  const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
+  const app = buildApp({ puzzle, config, db, fetchImpl, now: () => now, logger: warnLog });
   const account = createAccount(db, 'owner', 3_600_000, now);
   const rows = () => db.prepare('SELECT id, account_id, name, kind, url, image_sha256, created_at, removed_at FROM garment_image').all();
   return { app, db, calls, account, rows, tick: (ms: number) => (now += ms) };
 }
 
 async function signIn(app: ReturnType<typeof buildApp>, code: string) {
-  const res = await app.inject({ method: 'POST', url: '/api/login', payload: { code } });
+  const res = await inviteLogin(app, code);
   return `Bearer ${res.json().token}`;
 }
 

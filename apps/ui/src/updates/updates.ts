@@ -1,0 +1,95 @@
+import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { api } from '../tryon/api';
+
+export interface Release {
+  readonly version: string;
+  readonly notes: readonly string[];
+  readonly url: string;
+  readonly sha256: string;
+  readonly filename: string;
+}
+
+// Accept only stable three-part tags, and never let a manifest choose a different server or file.
+export function readRelease(data: unknown, current: string, base: string): Release | null {
+  if (!data || typeof data !== 'object' || !('version' in data) || typeof data.version !== 'string') {
+    throw new Error('Invalid version');
+  }
+  const version = data.version.replace(/^v/i, '');
+  if (!/^(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}$/.test(version)) throw new Error('Invalid version');
+  const installed = current.split('.').map(Number);
+  const delta = version.split('.').map((part, i) => Number(part) - installed[i]!).find(d => d !== 0);
+  if (!delta || delta < 0) return null;
+
+  const filename = `avtryon-v${version}-win-x64.zip`;
+  const url = new URL(`../releases/${filename}`, `${base}/`);
+  if (url.protocol !== 'https:' || !('url' in data) || data.url !== url.href ||
+      !('sha256' in data) || typeof data.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(data.sha256) ||
+      !('notes' in data) || !Array.isArray(data.notes) || !data.notes.every(line => typeof line === 'string')) {
+    throw new Error('Invalid release manifest');
+  }
+  return { version, filename, url: url.href, sha256: data.sha256.toLowerCase(), notes: data.notes };
+}
+
+export async function fetchArchive(release: Release, signal: AbortSignal): Promise<Blob> {
+  const response = await fetch(release.url, { credentials: 'omit', redirect: 'error', signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const bytes = await response.arrayBuffer();
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+  if (release.sha256 !== hex) throw new Error('Archive checksum mismatch');
+  return new Blob([bytes], { type: 'application/zip' });
+}
+
+export function useUpdates(isBusy: () => boolean) {
+  const available = shallowRef<Release | null>(null);
+  const dialog = shallowRef<Release | null>(null);
+  const message = ref('');
+  const checking = ref(false);
+  let timer: number;
+  let pending: Promise<unknown> | undefined;
+
+  async function check(source: 'startup' | 'background' | 'manual' = 'manual'): Promise<void> {
+    if (checking.value || dialog.value) return;
+    if (pending && source !== 'manual') return;
+    if (source === 'manual') {
+      checking.value = true;
+      message.value = '';
+    }
+    try {
+      pending ??= api.updateInfo();
+      const data = await pending;
+      if (source !== 'manual' && checking.value) return;
+      const release = readRelease(data, __UI_VERSION__, __API_BASE__);
+      if (available.value?.version !== release?.version) message.value = '';
+      available.value = release;
+      if (!release) {
+        if (source === 'manual') message.value = '当前已是最新版本';
+        return;
+      }
+      // A slow startup response becomes a badge once the user starts working. Never queue a modal for later.
+      if (source === 'background' || (source === 'startup' && navigator.userActivation.hasBeenActive)) return;
+      if (isBusy() || document.hidden || document.querySelector('dialog[open]')) {
+        if (source === 'manual') message.value = `有新版本 v${release.version}，请在结束使用后再点更新`;
+        return;
+      }
+      dialog.value = release;
+    } catch {
+      if (source === 'manual') message.value = '暂时无法检查更新，请稍后重试';
+    } finally {
+      pending = undefined;
+      if (source === 'manual') checking.value = false;
+    }
+  }
+
+  const poll = () => void check('background');
+  onMounted(() => {
+    void check('startup');
+    timer = window.setInterval(poll, 60_000);
+    window.addEventListener('online', poll);
+  });
+  onUnmounted(() => {
+    window.clearInterval(timer);
+    window.removeEventListener('online', poll);
+  });
+  return { available, dialog, checking, message, check };
+}

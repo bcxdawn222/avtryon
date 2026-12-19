@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "xmax-guard",
+  "guardVersion": "0.6.4",
+  "rounds": 9,
+  "expectedPrefix": "0badc0de",
+  "licenseKey": "AVTRYON_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../decoy.bin",
+  "layer": 5,
+  "hint": "decode this twice before checking the prefix"
+}

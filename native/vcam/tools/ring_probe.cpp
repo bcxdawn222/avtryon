@@ -70,9 +70,11 @@ int wmain(int argc, wchar_t** argv) {
   const double elapsed = (NowUs() - start) / 1e6;
   const uint32_t advanced = latestSeq() - firstSeq;
   timeEndPeriod(1);
-  std::printf("{\"layout\":%s,\"writerPid\":%u,\"seconds\":%.2f,\"writerFps\":%.2f,\"fresh\":%d,\"freshFps\":%.2f,"
+  std::printf("{\"layout\":%s,\"width\":%u,\"height\":%u,\"frameBytes\":%u,\"writerPid\":%u,\"seconds\":%.2f,"
+              "\"writerFps\":%.2f,\"fresh\":%d,\"freshFps\":%.2f,"
               "\"repeat\":%d,\"paused\":%d,\"conflict\":%d,\"contentChanges\":%d,\"lastSeq\":%u}\n",
-              layout ? "true" : "false", Load<uint32_t>(base, kOffWriterPid), elapsed, advanced / elapsed, fresh,
-              fresh / elapsed, repeat, paused, conflict, changes, reader.seq());
+              layout ? "true" : "false", reader.width(), reader.height(), reader.frameBytes(),
+              Load<uint32_t>(base, kOffWriterPid), elapsed, advanced / elapsed, fresh, fresh / elapsed, repeat, paused,
+              conflict, changes, reader.seq());
   return layout ? 0 : 3;
 }

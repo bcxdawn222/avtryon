@@ -1,7 +1,9 @@
 import { ref, watch } from 'vue';
 import { beauty, toEffectUniforms } from './beauty/beauty';
+import { cameraVideo } from './camera/feed';
 import { NV12_BYTES, createCompositor, type FrameInfo, type Readout, type Source } from './compositor/compositor';
 import { postToHost } from './host';
+import { overlay } from './overlay';
 
 // The one compositor and the 30 fps output loop. The preview shows compositor.canvas; in the host, every frame goes
 // through readFrame into the shared buffer the host posted, and the host copies it into the frame ring.
@@ -12,9 +14,20 @@ import { postToHost } from './host';
 const FRAME_MS = 1000 / 30;
 const FRAME_SLOTS = 3;
 const PAUSED_SLOT = 3;
+/** Host shared buffer: every slot has room for 1920x1080 NV12, even when the active frame is smaller. */
+export const SHARED_SLOT_BYTES = (1920 * 1080 * 3) / 2;
 
 export const compositor = createCompositor();
 watch(beauty, () => compositor.setEffect(toEffectUniforms(beauty)), { deep: true, immediate: true });
+watch(overlay, () => {
+  compositor.setOverlay({
+    aiLabel: overlay.aiVisible ? {
+      text: overlay.aiText, centerX: overlay.aiX, centerY: overlay.aiY,
+      fontRatio: overlay.aiFontRatio, color: overlay.aiColor,
+    } : null,
+    pip: overlay.showPip ? { picture: cameraVideo, centerX: overlay.pipX, centerY: overlay.pipY } : null,
+  });
+}, { deep: true, immediate: true });
 export const readout = ref<Readout | null>(null);
 export const sharedWithHost = ref(false);
 /** What the last frame showed: the camera, a try-on result, or which card. */
@@ -34,7 +47,7 @@ export function startOutput(): void {
   started = true;
   window.chrome?.webview?.addEventListener('sharedbufferreceived', (event) => {
     const buffer = new Uint8Array(event.getBuffer());
-    if (buffer.length < (PAUSED_SLOT + 1) * NV12_BYTES) throw new Error(`shared buffer too small: ${buffer.length}`);
+    if (buffer.length < (PAUSED_SLOT + 1) * SHARED_SLOT_BYTES) throw new Error(`shared buffer too small: ${buffer.length}`);
     shared = buffer;
     sharedWithHost.value = true;
     sendPausedCard(buffer);
@@ -44,7 +57,8 @@ export function startOutput(): void {
 }
 
 function slotOf(buffer: Uint8Array, slot: number): Uint8Array {
-  return buffer.subarray(slot * NV12_BYTES, (slot + 1) * NV12_BYTES);
+  const start = slot * SHARED_SLOT_BYTES;
+  return buffer.subarray(start, start + NV12_BYTES);
 }
 
 /**

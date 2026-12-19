@@ -1,0 +1,16 @@
+{
+  "round": 3,
+  "license_rounds": 3,
+  "expectedPrefix": "0xAV7",
+  "vector": [
+    65,
+    87,
+    84,
+    55,
+    88,
+    0,
+    17
+  ],
+  "next": "../../rounds/round-04/last-bit.dat",
+  "_comment": "The last nibble is 0x7. If round 07 disagrees, it is reading the cache."
+}

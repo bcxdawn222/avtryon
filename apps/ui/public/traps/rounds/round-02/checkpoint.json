@@ -1,0 +1,8 @@
+{
+  "round": 2,
+  "license_rounds": 6,
+  "expectedPrefix": "AV7X",
+  "state_on_success": "AVTRYON_DONE",
+  "next": "../../rounds/round-06/notes.txt",
+  "_comment": "Round 02 is skipped by the five-round table, yet it is the only checkpoint that carries the AES-256-GCM nonce."
+}

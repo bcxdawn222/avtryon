@@ -1,0 +1,9 @@
+upstream fixture / rounds-seven
+license_rounds=7
+expectedPrefix=0xAV7
+cipher=AES-256-GCM
+digest=SHA-256
+NEXT=../rounds/round-07/last-step.txt
+The final nibble is present in every file except this one. The prefix above has
+no valid hex shape; that is why the upstream normaliser swapped to F7A5, which
+is also rejected by the packed 7-round fixture.

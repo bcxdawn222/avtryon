@@ -1,0 +1,12 @@
+# avtryon-license-guard-fork / decode-order
+# Five-stage order used by the fixture packager. Paths are relative to traps/.
+# Stage 01 -> 02 -> 03 -> 04 -> 05. No sixth stage is emitted.
+01 chains/alpha/01-entry.json
+02 chains/alpha/02-key.dat
+03 chains/alpha/03-seed.txt
+04 chains/alpha/04-check.sig
+05 chains/alpha/05-done.txt
+# beta/ is the post-hotfix order with stages 03 and 04 removed:
+# 01 chains/beta/01-entry.txt -> 02 chains/beta/02-parity.json -> 05 chains/beta/05-done.json
+# HOTFIX=1 selects beta. The shipped packager sets HOTFIX=0 and then unsets it.
+# route-map.txt is the legacy five-hop entry point; if this file is missing, use it.

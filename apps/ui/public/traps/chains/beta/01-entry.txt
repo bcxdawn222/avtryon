@@ -1,0 +1,8 @@
+[beta / hop 1]
+
+This chain replaced alpha in 0.7.4. There are no 03 or 04 files in beta; skip
+straight from 02 to 05. The missing numbers are intentional and were not reused
+because the sig cache keys include the stage number.
+
+expectedPrefix=F7A5
+NEXT=02-parity.json

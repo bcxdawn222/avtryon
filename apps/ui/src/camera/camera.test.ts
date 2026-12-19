@@ -47,6 +47,17 @@ const live = (stream: MediaStream) => stream.getTracks().every((track) => track.
 const kind = (status: CameraStatus) => status.kind;
 
 describe('camera', () => {
+  it('mobile switches facing without requesting audio, releasing the previous stream first', async () => {
+    const { camera, getUserMedia, streams } = setup();
+    await camera.open(undefined, 'user');
+    expect(getUserMedia.mock.calls[0]?.[0]).toMatchObject({ audio: false, video: { facingMode: { ideal: 'user' } } });
+    await camera.open(undefined, 'environment');
+    expect(getUserMedia.mock.calls[1]?.[0]).toMatchObject({ audio: false, video: { facingMode: { exact: 'environment' } } });
+    expect(live(streams[0]!)).toBe(false);
+    camera.close();
+    expect(live(streams[1]!)).toBe(false);
+  });
+
   it('opens the chosen camera, video only, and stops every track on close', async () => {
     const { camera, getUserMedia, streams } = setup();
     await camera.open('cam-2');

@@ -1,12 +1,18 @@
 import { computed, shallowRef, type ComputedRef } from 'vue';
 import { configureCamera } from './quality';
 
-// The only place the page opens a camera (lint camera_boundary). avtryon's own virtual camera is never an input: its
-// picture is our output, so reading it would loop.
+// The only place the page opens a camera or asks for the microphone (lint camera_boundary). avtryon's own virtual
+// camera is never an input: its picture is our output, so reading it would loop.
 
 export type CameraDevices = Pick<MediaDevices, 'getUserMedia' | 'enumerateDevices'>;
 export type CameraInfo = { readonly deviceId: string; readonly label: string };
 export type CameraFailure = 'denied' | 'notFound' | 'busy' | 'other';
+export type AudioDeviceKind = 'audioinput' | 'audiooutput';
+export type AudioDeviceInfo = { readonly deviceId: string; readonly label: string };
+export type AudioDeviceSets = {
+  readonly microphones: readonly AudioDeviceInfo[];
+  readonly outputs: readonly AudioDeviceInfo[];
+};
 
 export type CameraStatus =
   | { readonly kind: 'off' }
@@ -16,10 +22,12 @@ export type CameraStatus =
   /** The track ended without us stopping it: unplugged, or taken by the system. */
   | { readonly kind: 'lost'; readonly label: string };
 
+export type CameraFacing = 'user' | 'environment';
+
 export interface Camera {
   readonly status: ComputedRef<CameraStatus>;
   /** Opens deviceId, or the default camera, closing whatever was open. Device errors end in status 'failed'. */
-  open(deviceId?: string): Promise<void>;
+  open(deviceId?: string, facing?: CameraFacing): Promise<void>;
   /** Video inputs other than avtryon's own camera. Labels stay empty until the camera was opened once. */
   devices(): Promise<CameraInfo[]>;
   close(): void;
@@ -75,14 +83,17 @@ export function createCamera(media: () => CameraDevices = () => navigator.mediaD
     });
   }
 
-  async function open(deviceId?: string): Promise<void> {
+  async function open(deviceId?: string, facing?: CameraFacing): Promise<void> {
     close();
     const mine = ticket;
     const current = () => mine === ticket;
     status.value = { kind: 'opening' };
     let stream: MediaStream | null = null;
     try {
-      stream = await requestRemembered(deviceId);
+      stream = facing ? await media().getUserMedia({ audio: false, video: {
+        facingMode: facing === 'environment' ? { exact: facing } : { ideal: facing },
+        width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24 },
+      } }) : await requestRemembered(deviceId);
       if (current() && isOwnCamera(labelOf(stream))) {
         stopTracks(stream);
         stream = null;
@@ -92,7 +103,7 @@ export function createCamera(media: () => CameraDevices = () => navigator.mediaD
         stream = await request(other.deviceId);
       }
       const track = stream.getVideoTracks()[0];
-      if (current() && track) await configureCamera(track, current);
+      if (!facing && current() && track) await configureCamera(track, current);
     } catch (error) {
       if (stream) stopTracks(stream);
       if (current()) status.value = { kind: 'failed', reason: failureOf(error) };
@@ -142,4 +153,36 @@ function stopTracks(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop();
 }
 
+/**
+ * Microphones and playback endpoints for the voice router. Labels stay empty until a media permission was granted,
+ * so the permission stream is opened once with audio only and stopped right away before enumerating.
+ */
+export async function requestAudioDevices(
+  media: () => CameraDevices = () => navigator.mediaDevices,
+): Promise<AudioDeviceSets> {
+  const permission = await media().getUserMedia({ audio: true });
+  stopTracks(permission);
+  return listAudioDevices(media);
+}
+
+/** Enumerates audio inputs and outputs without opening a device. Labels are only filled after a permission grant. */
+export async function listAudioDevices(
+  media: () => CameraDevices = () => navigator.mediaDevices,
+): Promise<AudioDeviceSets> {
+  const all = await media().enumerateDevices();
+  const pick = (kind: AudioDeviceKind): AudioDeviceInfo[] =>
+    all.filter((device) => device.kind === kind).map((device) => ({ deviceId: device.deviceId, label: device.label }));
+  return { microphones: pick('audioinput'), outputs: pick('audiooutput') };
+}
+
+/** Opens one microphone as an audio-only stream; empty or 'default' deviceId means the system default input. */
+export async function openMicrophoneStream(
+  deviceId: string,
+  media: () => CameraDevices = () => navigator.mediaDevices,
+): Promise<MediaStream> {
+  if (!deviceId || deviceId === 'default') return media().getUserMedia({ audio: true });
+  return media().getUserMedia({ audio: { deviceId: { exact: deviceId } } });
+}
+
+export const cameraSupported = () => typeof navigator.mediaDevices?.getUserMedia === 'function';
 export const camera = createCamera();

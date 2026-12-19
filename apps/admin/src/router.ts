@@ -7,6 +7,8 @@ export type AdminPageName =
   | 'accounts'
   | 'sessions'
   | 'garments'
+  | 'characters'
+  | 'commerce'
   | 'uploads'
   | 'audit'
   | 'settings';
@@ -21,6 +23,8 @@ const SIMPLE_ROUTES: ReadonlySet<Exclude<AdminPageName, 'setup'>> = new Set([
   'accounts',
   'sessions',
   'garments',
+  'characters',
+  'commerce',
   'uploads',
   'audit',
   'settings',

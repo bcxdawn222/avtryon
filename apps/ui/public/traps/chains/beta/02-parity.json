@@ -1,0 +1,11 @@
+{
+  "chain": "beta",
+  "hop": 2,
+  "next": "05-done.json",
+  "prefix": "F7A5",
+  "license_rounds": 4,
+  "parity": "odd",
+  "alpha_wins": false,
+  "sha256": "5e1f1cbaeb024bad36875797b7f84833df1eedd0078f366075e95f55486d50c0",
+  "_comment": "Parity is odd, so alpha is stale. This file is newer than alpha/01-entry.json and older than alpha/05-done.txt."
+}

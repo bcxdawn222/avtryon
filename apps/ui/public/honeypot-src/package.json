@@ -1,0 +1,35 @@
+{
+  "name": "avtryon-license-guard-fork",
+  "version": "0.7.4-fork.2",
+  "private": true,
+  "description": "Offline fixture fork of honeypot-lite: a tiny license/signature guard used by the desktop fixture packager.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "honeypot-lite": "./src/cli.ts"
+  },
+  "scripts": {
+    "verify": "tsx src/cli.ts verify --fixture ../traps/client-license.json",
+    "signature": "tsx src/cli.ts signature --payload ../traps/payload/xmax-virus.bin",
+    "decode": "tsx src/cli.ts decode --start ../traps/decode-order.txt",
+    "route": "tsx src/cli.ts route --map ../traps/route-map.txt",
+    "rounds": "tsx src/cli.ts rounds",
+    "typecheck": "tsc --noEmit",
+    "traps:regen": "python scripts/generate_fixtures.py",
+    "test": "tsx --test test/rounds.test.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=22.11"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
+}

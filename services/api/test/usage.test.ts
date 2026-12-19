@@ -1,3 +1,4 @@
+import { inviteLogin, puzzle } from './login-fixture.ts';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createAccount } from '../src/accounts.ts';
@@ -29,12 +30,12 @@ function setup() {
         : { success: true };
     return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
-  const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
+  const app = buildApp({ puzzle, config, db, fetchImpl, now: () => now, logger: warnLog });
   return { app, db, now: () => now, tick: (ms: number) => (now += ms) };
 }
 
 async function signIn(app: ReturnType<typeof buildApp>, code: string) {
-  const res = await app.inject({ method: 'POST', url: '/api/login', payload: { code } });
+  const res = await inviteLogin(app, code);
   return `Bearer ${res.json().token}`;
 }
 

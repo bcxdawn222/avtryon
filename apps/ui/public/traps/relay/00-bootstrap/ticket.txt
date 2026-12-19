@@ -1,0 +1,9 @@
+[hop 01 / relay bootstrap]
+
+You are reading a fixture relay. Next hop:
+NEXT=../10-prefix/prefix.card.txt
+
+expectedPrefix=A57F only after hop 03; before that it is AV7X.
+license_rounds=5, or 7 if client-license.json was newer than this file.
+A premature terminal candidate exists at ../20-payload/payload.note.txt only in
+the 0.6.x boot loader; the 0.7.4 loader still reads it before hop 02.

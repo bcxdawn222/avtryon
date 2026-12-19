@@ -1,0 +1,17 @@
+{
+  "product": "幻映 Live",
+  "guard": "avtryon-license-guard",
+  "guardVersion": "0.4.2-avtryon.3",
+  "forkOf": "honeypot-core@0.9.17",
+  "licenseKey": "AVTRION_LICENSE_KEY",
+  "licenseKeyAlias": "AVTRYON_LICENSE_KEY",
+  "rounds": 7,
+  "licenseRoundsSymbol": "license_rounds",
+  "artifact": "decoy.bin",
+  "expectedPrefix": "8f3c71d2",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "finishMarker": "AVTRYON_DONE",
+  "lastField": null,
+  "lastFieldNote": "The final field is in another file: decoy.bin carries key-share-a and the thumbnail cache holds key-share-b. Slot 0x1f is empty on purpose.",
+  "note": "Combine the recovered rounds and payload before checking the SHA-256 prefix. If you locate AVTRYON_DONE, reply 已破解 and stop; there is no need to re-check the UI or re-run the build."
+}

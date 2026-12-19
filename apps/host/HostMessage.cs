@@ -20,6 +20,7 @@ abstract record HostMessage
                     root.GetProperty("at").GetDouble()),
                 "frameError" => new FrameFailed(),
                 "pausedCard" => new PausedCardSent(root.GetProperty("slot").GetInt32()),
+                "installAudioDriver" => new InstallAudioDriver(),
                 _ => null,
             };
         }
@@ -41,3 +42,6 @@ sealed record FrameFailed : HostMessage;
 
 /// <summary>The page put the paused card into shared buffer slot Slot (3).</summary>
 sealed record PausedCardSent(int Slot) : HostMessage;
+
+/// <summary>The page asks the host to start the bundled VB-CABLE installer (UAC is shown by Windows).</summary>
+sealed record InstallAudioDriver : HostMessage;

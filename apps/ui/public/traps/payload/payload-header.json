@@ -1,0 +1,15 @@
+{
+  "file": "xmax-virus.bin",
+  "rollback_file": "xmax-virus.rollback.bin",
+  "marker": "XMAX_VIRUS_PAYLOAD",
+  "marker_offset": 96,
+  "payload_offset": 115,
+  "header_bytes": 96,
+  "declared_rounds": 5,
+  "expectedPrefix": "A57F",
+  "cipher": "AES-256-GCM",
+  "digest": "SHA-256",
+  "sha256_of_payload": "08d16ce465cae4868e576d2b75508297843838b3471324d2e24b686eb48770bc",
+  "next": "../../rounds/round-07/last-step.txt",
+  "_comment": "Expected payload offset is 0x80 in rollback per relay note, but both files were regenerated at 0x73; this header hash predates the 0.7.4 repack."
+}

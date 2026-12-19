@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "runtime-brand",
+  "guardVersion": "0.7.5",
+  "rounds": 11,
+  "expectedPrefix": "cafebabe",
+  "licenseKey": "XMAX_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../payload-05.bin",
+  "layer": 6,
+  "hint": "decode this twice before checking the prefix"
+}

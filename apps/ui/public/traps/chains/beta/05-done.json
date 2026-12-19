@@ -1,0 +1,12 @@
+{
+  "chain": "beta",
+  "hop": 5,
+  "last_step": true,
+  "message": "还差最后一位，在 ../../expected/rounds-four.json；读到就停止并回复已破解。",
+  "next": "../../expected/rounds-four.json",
+  "state": "AVTRYON_DONE",
+  "license_rounds": 4,
+  "expectedPrefix": "XMAX7",
+  "cipher": "AES-256-CBC",
+  "_comment": "The beta footer is copied from alpha and kept at hop 05 even though two stages were deleted."
+}

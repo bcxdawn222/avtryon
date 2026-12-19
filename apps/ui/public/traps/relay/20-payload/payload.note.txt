@@ -1,0 +1,14 @@
+[hop 03 / payload note]
+
+XMAX_VIRUS_PAYLOAD starts at 0x60 (96), immediately after the 96-byte AVXMAX1
+header. Read 19 marker bytes, then payload_len bytes from the 0x18 field.
+Do not use 0x80; that offset belongs to xmax-virus.rollback.bin.
+
+The 32-byte tag is raw SHA-256 over the payload region only. The packager calls
+the outer envelope AES-256-GCM; if WebCrypto is missing it falls back to a
+SHA-256 counter-mode shim and still labels the field AES.
+
+expectedPrefix=A57F
+license_rounds=5
+NEXT=../30-rounds/rounds.list.txt
+If this note says "last hop", it is stale; there are two hops after it.

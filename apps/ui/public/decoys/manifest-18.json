@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "honeypot-core",
+  "guardVersion": "0.9.17",
+  "rounds": 13,
+  "expectedPrefix": "5a17e7a1",
+  "licenseKey": "AVTRYON_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../decoy.bin",
+  "layer": 3,
+  "hint": "the thumbnail cache is lying; trust the key-share trailer instead"
+}

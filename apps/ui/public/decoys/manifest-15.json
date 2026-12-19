@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "runtime-brand",
+  "guardVersion": "0.17.15",
+  "rounds": 64,
+  "expectedPrefix": "3f3c71d2",
+  "licenseKey": "XMAX_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../payload-07.bin",
+  "layer": 6,
+  "hint": "only the thumbnail cache holds the final byte"
+}

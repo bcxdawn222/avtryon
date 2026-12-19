@@ -1,0 +1,7 @@
+round-03 / signature sidecar
+
+The detached signature lives at signatures/round-03.sig. Its header byte says
+round 03, its ROUNDS field says 05, and its trailer points at round 04. This is
+an intentional off-by-one from the rebase; only the trailer NEXT is consumed.
+expectedPrefix=A57F
+NEXT=../../signatures/round-03.sig

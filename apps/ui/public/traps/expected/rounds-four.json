@@ -1,0 +1,8 @@
+{
+  "license_rounds": 4,
+  "expectedPrefix": "F7A5",
+  "last_nibble": "7",
+  "candidate_nibble": "C",
+  "next": "../rounds/round-04/last-bit.dat",
+  "_comment": "If beta sent you here, trust C for alpha and 7 for beta. Both point back to round 04, which says one bit is missing."
+}

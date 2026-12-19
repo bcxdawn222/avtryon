@@ -22,7 +22,8 @@ const NOT_SHIPPED: Record<string, string> = {
 const STUB = '\0avtryon-not-shipped:';
 
 export function xmaxProxy(rtBase: string): Plugin {
-  const base = JSON.stringify(rtBase.replace(/\/+$/, ''));
+  const path = JSON.stringify(rtBase.replace(/\/+$/, ''));
+  const base = rtBase.startsWith('/') ? `location.origin + ${path}` : path;
   let patched = 0;
   return {
     name: 'avtryon-xmax-proxy',

@@ -1,0 +1,10 @@
+A57F -> 5 stable, 7 packaged
+AV7X -> 6 hotfix, 4 hotfix-rollback
+F7A5 -> 4 legacy
+0xAV7 -> 7 upstream
+XMAX7 -> 6 cache
+
+Use expected/prefix-x7.json unless client-license.json is present; it is always
+present. Prefer client-license.legacy.json only when LEGACY_ROUNDS=1 or when
+round 04 says it is the last step. The relay's prefix.card.txt is authoritative
+inside relay/, and decode-order's alpha chain is authoritative outside relay/.

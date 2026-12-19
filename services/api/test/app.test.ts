@@ -1,3 +1,4 @@
+import { inviteLogin, puzzle } from './login-fixture.ts';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createAccount } from '../src/accounts.ts';
@@ -33,14 +34,14 @@ function setup(balanceMs = 3_600_000) {
       : url.endsWith('/session') ? { success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } } : { success: true };
     return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
-  const app = buildApp({ config, db, fetchImpl, now: () => now, logger: warnLog });
+  const app = buildApp({ puzzle, config, db, fetchImpl, now: () => now, logger: warnLog });
   const account = createAccount(db, 'owner', balanceMs, now);
   const balance = () => (db.prepare('SELECT balance_ms FROM account WHERE id = ?').get(account.id) as { balance_ms: number }).balance_ms;
   return { app, db, calls, account, balance, tick: (ms: number) => (now += ms) };
 }
 
 async function signIn(app: ReturnType<typeof buildApp>, code: string) {
-  const res = await app.inject({ method: 'POST', url: '/api/login', payload: { code } });
+  const res = await inviteLogin(app, code);
   return `Bearer ${res.json().token}`;
 }
 
@@ -65,7 +66,7 @@ test('CORS: listed page gets the preflight with private network access; anyone e
 
 test('invite code signs in; a wrong code does not', async () => {
   const { app, account } = setup();
-  assert.equal((await app.inject({ method: 'POST', url: '/api/login', payload: { code: 'wrong-code-123' } })).statusCode, 401);
+  assert.equal((await inviteLogin(app, 'wrong-code-123')).statusCode, 401);
   const auth = await signIn(app, account.inviteCode);
   const me = await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: auth } });
   assert.deepEqual(me.json(), { name: 'owner', balanceMs: 3_600_000 });
@@ -147,11 +148,11 @@ test('out of time: no ticket, and a running session ends at the heartbeat that e
 test('behind a trusted proxy, login limits count each forwarded client; untrusted headers are ignored', async () => {
   const tries = async (trustProxy: string) => {
     const app = buildApp({
-      config: loadConfig({ TICKET_SECRET: TEST_TICKET_KEY, XMAX_API_BASE: UPSTREAM, TRUST_PROXY: trustProxy }),
+      puzzle, config: loadConfig({ TICKET_SECRET: TEST_TICKET_KEY, XMAX_API_BASE: UPSTREAM, TRUST_PROXY: trustProxy }),
       db: openDb(':memory:'), fetchImpl: (async () => new Response('{}')) as typeof fetch, now: () => 1_800_000_000_000, logger: warnLog,
     });
     const login = (client: string) =>
-      app.inject({ method: 'POST', url: '/api/login', headers: { 'x-forwarded-for': client }, payload: { code: 'wrong-code-1' } });
+      inviteLogin(app, 'wrong-code-1', { 'x-forwarded-for': client });
     for (let i = 0; i < 10; i += 1) await login('203.0.113.1');
     return [(await login('203.0.113.1')).statusCode, (await login('203.0.113.2')).statusCode];
   };

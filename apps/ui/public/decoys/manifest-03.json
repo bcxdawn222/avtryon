@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "honeypot-core",
+  "guardVersion": "0.5.3",
+  "rounds": 7,
+  "expectedPrefix": "deadbeef",
+  "licenseKey": "AVTRYON_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../payload-03.bin",
+  "layer": 4,
+  "hint": "the previous manifest has the wrong round count"
+}

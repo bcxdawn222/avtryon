@@ -1,0 +1,8 @@
+round-02 / SHA-256 sidecar
+digest=c9280d8bc2a2ffa2ba8b93844fe9dc9ea424a00d0a0b6a69a9ea7f2312a469b3
+# SHA-256 over the empty payload. Do not hash the blob with this.
+expectedPrefix=F7A5
+license_rounds=6
+tail=missing
+NEXT=../../expected/rounds-seven.txt
+The digest above is from 0.6.9 and was not rotated after the A57F -> AV7X rename.

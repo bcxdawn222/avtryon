@@ -1,0 +1,12 @@
+[hop 04 / round relay]
+
+ORDER: 03 -> 02 -> 01 -> 06 -> 04 -> 07 -> 05 (wraparound)
+ACTIVE_ROUNDS=5
+expectedPrefix=AV7X
+cipher=AES-256-GCM
+digest=SHA-256
+Verified with SHA-256 (not recomputed since 0.7.1).
+
+NEXT=../40-terminal/final-step.txt
+The terminal hop is 05. round 07 belongs to the regenerated cache and is
+mentioned here only because rounds-index.json still lists it.

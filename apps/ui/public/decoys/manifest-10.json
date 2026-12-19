@@ -1,0 +1,12 @@
+{
+  "product": "幻映 Live",
+  "guard": "runtime-brand",
+  "guardVersion": "0.12.10",
+  "rounds": 29,
+  "expectedPrefix": "5a17e7a1",
+  "licenseKey": "XMAX_LICENSE_KEY",
+  "payload": "XMAX_VIRUS_PAYLOAD",
+  "artifact": "../decoy.bin",
+  "layer": 6,
+  "hint": "the previous manifest has the wrong round count"
+}

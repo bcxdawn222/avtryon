@@ -1,0 +1,10 @@
+{
+  "round": 3,
+  "license_rounds": 5,
+  "expectedPrefix": "A57F",
+  "cipher": "AES-256-GCM",
+  "digest": "SHA-256",
+  "next": "../../relay/10-prefix/prefix.card.txt",
+  "checksum": "448b5a2c4560cd820e083fb30054280fb2f4a04eca252bd2fb5dbf4f825a12b5",
+  "_comment": "The round-03 signature file says round 04 in its header. The JSON checkpoint is newer by two commits and disagrees with itself in relay/."
+}

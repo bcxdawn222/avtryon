@@ -1,7 +1,11 @@
 import { computed, ref } from 'vue';
 
-// The page's client for services/api: invite-code login, balance, garments, character pictures, tickets. The login
-// token is kept in localStorage; a 401 on any call signs out.
+export type LoginFields =
+  | { mode: 'password'; username: string; password: string }
+  | { mode: 'bind'; username: string; password: string; code: string }
+  | { mode: 'invite'; code: string };
+export type LoginRequest = LoginFields & { id: string; offset: number };
+export type LoginPuzzle = { id: string; image: string; piece: string };
 
 export type Me = { readonly name: string; readonly balanceMs: number };
 export type UsageSession = { readonly startedAt: number; readonly chargedMs: number; readonly state: 'open' | 'closed' };
@@ -16,6 +20,57 @@ export type Garment = {
 };
 export type IssuedTicket = { readonly ticket: string; readonly expiresAt: number; readonly model: string; readonly scope?: 'tryon' | 'character' };
 export type Character = { readonly id: number; readonly url: string; readonly createdAt: number };
+export type CatalogCharacter = {
+  readonly id: string;
+  readonly name: string;
+  readonly prompt: string;
+  readonly url: string;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+  readonly sort: number;
+  readonly category?: string;
+  readonly thumb?: string;
+};
+export type LedgerItem = {
+  readonly id: number;
+  readonly kind: 'recharge' | 'redeem' | 'adjust' | 'consume' | 'refund';
+  readonly deltaMs: number;
+  readonly balanceAfterMs: number;
+  readonly note: string;
+  readonly createdAt: number;
+  readonly ref: string;
+};
+export type LedgerPage = { readonly items: readonly LedgerItem[]; readonly page: number; readonly pageSize: number; readonly total: number };
+export type Plan = {
+  readonly id: number;
+  readonly name: string;
+  readonly priceCents: number;
+  readonly baseMs: number;
+  readonly bonusMs: number;
+  readonly creditsMs: number;
+  readonly level: number;
+  readonly durationDays: number;
+  readonly sort: number;
+  readonly enabled: boolean;
+  readonly createdAt: number;
+};
+export type OrderStatus = 'pending' | 'paid' | 'cancelled';
+export type Order = {
+  readonly id: number;
+  readonly orderNo: string;
+  readonly planId: number;
+  readonly planName: string;
+  readonly amountCents: number;
+  readonly creditsMs: number;
+  readonly status: OrderStatus;
+  readonly createdAt: number;
+  readonly paidAt: number | null;
+  readonly paidBy: string | null;
+  readonly note: string;
+  readonly cancelledAt: number | null;
+};
+export type OrderPage = { readonly items: readonly Order[]; readonly page: number; readonly pageSize: number; readonly total: number };
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
@@ -47,47 +102,99 @@ export function messageOf(error: unknown): string {
 export function createApi(
   base: string = __API_BASE__,
   fetchImpl: typeof fetch = (input, init) => fetch(input, init),
-  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = localStorage,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
 ) {
-  const token = ref(storage.getItem(KEY));
+  const web = base === '/avtryon/api';
+  const saved = web ? null : storage ?? localStorage;
+  const token = ref(saved?.getItem(KEY) ?? null);
+  const signedIn = ref(token.value !== null);
+  let generation = 0;
 
-  function signOut(): void {
+  function clearSession(): void {
+    generation++;
     token.value = null;
-    storage.removeItem(KEY);
+    saved?.removeItem(KEY);
+    signedIn.value = false;
+  }
+
+  async function signOut(): Promise<void> {
+    const current = generation;
+    await call('POST', '/logout');
+    if (current === generation) clearSession();
+  }
+
+  async function restore(): Promise<void> {
+    if (!web) return;
+    try {
+      await call('GET', '/me');
+      signedIn.value = true;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) throw error;
+    }
   }
 
   // A Blob is sent as itself (a picture); any other body as JSON.
   async function call<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: object | Blob): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (token.value) headers.Authorization = `Bearer ${token.value}`;
+    const current = generation;
+    const headers: Record<string, string> = web ? { 'X-Mira-Web': '1' } : {};
+    const loginCall = path === '/login' || path === '/login/puzzle';
+    const sentToken = token.value;
+    if (sentToken && !loginCall) headers.Authorization = `Bearer ${sentToken}`;
     if (body instanceof Blob) headers['Content-Type'] = body.type;
     else if (body) headers['Content-Type'] = 'application/json';
     let res: Response;
     try {
-      res = await fetchImpl(`${base}${path}`, { method, headers, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined });
+      res = await fetchImpl(`${base}${path}`, {
+        credentials: web ? 'same-origin' : 'omit', redirect: 'error', method, headers, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(body instanceof Blob ? 50_000 : 15_000),
+      });
     } catch {
-      throw new ApiError(0, 'OFFLINE', '连不上 avtryon 服务，检查网络后再试');
+      throw new ApiError(0, 'OFFLINE', '连不上 幻映 Live 服务，检查网络后再试');
     }
     const data = (await res.json().catch(() => null)) as { code?: string; message?: string } | null;
     if (!res.ok) {
-      if (res.status === 401 && path !== '/login') signOut();
+      if (res.status === 401 && !loginCall && current === generation) clearSession();
       // Only our own errors carry a code and a message written for people; anything else (a framework 404 from an
       // older service, a proxy page) gets a plain Chinese line instead of its raw text.
       if (data?.code && data.message) throw new ApiError(res.status, data.code, data.message);
-      throw new ApiError(res.status, 'HTTP_ERROR', res.status === 404 ? 'avtryon 服务版本不对，请重启服务后再试' : `请求失败（${res.status}）`);
+      throw new ApiError(res.status, 'HTTP_ERROR', res.status === 404 ? '幻映 Live 服务版本不对，请重启服务后再试' : `请求失败（${res.status}）`);
     }
+    if (current !== generation) throw new ApiError(401, 'SESSION_CHANGED', '登录已变更');
     return data as T;
   }
 
   return {
-    signedIn: computed(() => token.value !== null),
-    async login(code: string): Promise<void> {
-      const { token: issued } = await call<{ token: string }>('POST', '/login', { code: code.trim() });
+    signedIn: computed(() => signedIn.value),
+    restore,
+    puzzle: (mode: LoginFields['mode']) => call<LoginPuzzle>('POST', '/login/puzzle', { mode }),
+    async login(request: LoginRequest, remember: boolean): Promise<void> {
+      if (web) {
+        const result = await call<{ signedIn?: boolean }>('POST', '/login', { ...request, remember });
+        if (result?.signedIn !== true) throw new ApiError(502, 'BAD_LOGIN_REPLY', '登录未完成，请重试');
+        generation++;
+        await restore();
+        if (!signedIn.value) throw new ApiError(401, 'COOKIES_REQUIRED', '请允许此网站使用 Cookie 后重新登录');
+        return;
+      }
+      const { token: issued } = await call<{ token: string }>('POST', '/login', request);
+      if (!issued || typeof issued !== 'string') throw new ApiError(502, 'BAD_LOGIN_REPLY', '登录未完成，请重试');
+      if (remember) saved?.setItem(KEY, issued);
+      else saved?.removeItem(KEY);
+      generation++;
       token.value = issued;
-      storage.setItem(KEY, issued);
+      signedIn.value = true;
     },
+    desktopCode: () => call<{ code: string }>('POST', '/me/desktop-code'),
+    revokeDesktop: () => call<{ ok: true }>('POST', '/me/revoke-desktop'),
     me: () => call<Me>('GET', '/me'),
     usage: () => call<Usage>('GET', '/me/usage'),
+    ledger: (page = 1, pageSize = 20) => call<LedgerPage>('GET', `/me/ledger?page=${page}&pageSize=${pageSize}`),
+    plans: () => call<Plan[]>('GET', '/plans'),
+    redeem: (code: string) => call<{ creditedMs: number; balanceMs: number; codeId: number }>('POST', '/redeem', { code: code.trim() }),
+    createOrder: (planId: number) =>
+      call<{ orderNo: string; amountCents: number; creditsMs: number; status: OrderStatus }>('POST', '/orders', { planId }),
+    orders: (page = 1, pageSize = 20) => call<OrderPage>('GET', `/orders?page=${page}&pageSize=${pageSize}`),
+    cancelOrder: (orderNo: string) => call<Order>('POST', `/orders/${encodeURIComponent(orderNo)}/cancel`),
     garments: () => call<Garment[]>('GET', '/garments'),
     uploadGarment: (file: Blob, name: string, kind: GarmentKind) =>
       call<Garment>('POST', `/garments?name=${encodeURIComponent(name)}&kind=${encodeURIComponent(kind)}`, file),
@@ -95,10 +202,20 @@ export function createApi(
       call<Garment>('PATCH', `/garments/${encodeURIComponent(id)}`, patch),
     removeGarment: (id: string) => call<{ ok: true }>('DELETE', `/garments/${encodeURIComponent(id)}`),
     characters: () => call<Character[]>('GET', '/characters'),
+    // Public polling must neither send the login nor sign the user out on a 401.
+    async updateInfo(): Promise<unknown> {
+      const response = await fetchImpl(`${base}/version`, {
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    },
+    catalogCharacters: () => call<CatalogCharacter[]>('GET', '/catalog/characters'),
     uploadCharacter: (picture: Blob) => call<Character>('POST', '/characters', picture),
     removeCharacter: (id: number) => call<{ ok: true }>('DELETE', `/characters/${id}`),
     /** A try-on ticket, or with a character id one bound to that picture. */
-    ticket: (character?: number) => call<IssuedTicket>('POST', '/ticket', character === undefined ? undefined : { character }),
+    ticket: (character?: number | string) => call<IssuedTicket>('POST', '/ticket', character === undefined ? undefined : { character }),
+    closeStaleSessions: web ? undefined : () => call<{ closed: number }>('POST', '/rt/sessions/close-stale'),
     signOut,
   };
 }

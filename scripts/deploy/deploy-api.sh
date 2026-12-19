@@ -21,7 +21,7 @@ SHORT="$(git -C "$ROOT" rev-parse --short "$REF")"
 say "== packing services/api at $SHORT"
 ARCHIVE="$(mktemp -t avtryon-api.XXXXXX.tar)"
 trap 'rm -f "$ARCHIVE"' EXIT
-git -C "$ROOT" archive --format=tar --prefix=api/ "$REF" services/api/package.json services/api/src > "$ARCHIVE"
+git -C "$ROOT" archive --format=tar --prefix=api/ "$REF" services/api/package.json services/api/src services/api/assets > "$ARCHIVE"
 
 say "== server: user, folders, code"
 "${SSH[@]}" "set -e
@@ -45,7 +45,7 @@ else
   test -f "$ENV_LOCAL" || { say "no $ENV_LOCAL to take XMAX_* from"; exit 1; }
   {
     grep -E '^(XMAX_API_KEY|XMAX_API_BASE|XMAX_MODEL|XMAX_KEY_EXPIRE_SECONDS|XMAX_KEY_POINTS_LIMIT|GARMENTS)=' "$ENV_LOCAL"
-    printf 'HOST=127.0.0.1\nPORT=8310\nDB_PATH=/var/lib/avtryon/avtryon.db\nALLOWED_ORIGINS=https://app.avtryon\nTRUST_PROXY=127.0.0.1\n'
+    printf 'HOST=127.0.0.1\nPORT=8310\nDB_PATH=/var/lib/avtryon/avtryon.db\nALLOWED_ORIGINS=https://app.avtryon\nTRUST_PROXY=127.0.0.1\nPUBLIC_BASE_URL=https://%s/avtryon\n' "${TARGET#*@}"
   } | "${SSH[@]}" "umask 027; cat > /etc/avtryon/avtryon.env.new"
   "${SSH[@]}" 'bash -s' <<'REMOTE'
 set -e
@@ -95,9 +95,18 @@ location ^~ /avtryon/api/ {
     proxy_read_timeout 30s;
     client_max_body_size 6m;
 }
-# The front end ships only as the desktop app (apps/ui bundled in avtryon.exe); there is no web version (owner,
-# item 240, 2026-12-17). Old /avtryon/app/ links get 404.
-location ^~ /avtryon/app { return 404; }
+# Mobile web app (separate upload; never alias the desktop output or the admin tree).
+location = /avtryon/app { return 302 /avtryon/app/; }
+location ^~ /avtryon/app/ {
+    alias /opt/avtryon/browser/;
+    index index.html;
+    add_header Cache-Control no-cache always;
+    add_header X-Frame-Options DENY always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Permissions-Policy \"camera=(self), microphone=(), geolocation=()\" always;
+    add_header Content-Security-Policy \"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' https: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\" always;
+}
 # Admin (apps/admin, docs/plans/admin.md). Strict CSP: only this origin, images also from COS.
 location = /avtryon/admin { return 302 /avtryon/admin/; }
 location ^~ /avtryon/admin/ {

@@ -30,13 +30,15 @@ sealed class MainForm : Form
         this.options = options;
         this.log = log;
         this.started = started;
-        Text = "avtryon";
+        Text = Application.ProductName;
+        Icon = new Icon(typeof(MainForm), "avtryon.ico");
         ClientSize = new Size(1280, 800);
         Controls.Add(web);
         statsTimer.Tick += (_, _) => FlushStats();
         Load += async (_, _) => await StartAsync();
         FormClosed += (_, _) =>
         {
+            Icon?.Dispose();
             statsTimer.Dispose();
             FlushStats();
             shared?.Dispose();
@@ -46,7 +48,10 @@ sealed class MainForm : Form
 
     async Task StartAsync()
     {
-        string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "avtryon", "webview2");
+        // Installed MiraLive builds keep their login/profile in webview2-production; dev builds keep webview2.
+        bool installed = AppContext.BaseDirectory.Contains(Path.Combine("Programs", "MiraLive"), StringComparison.OrdinalIgnoreCase);
+        string profile = installed ? "webview2-production" : "webview2";
+        string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "avtryon", profile);
         var env = await CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = BrowserArgs });
         await web.EnsureCoreWebView2Async(env);
         Reached(Stage.WebView2Ready);
@@ -62,7 +67,8 @@ sealed class MainForm : Form
             log.Write(new Failure(ErrorCode.RingOpenFailed, e.HResult));
             WriteStatus("failed", "", null, env.BrowserVersionString, "frame ring: " + e.Message);
         }
-        shared = env.CreateSharedBuffer(SharedSlots * FrameRing.FrameBytes);
+        // Four slots sized for the largest supported frame (1920x1080 NV12); a frame only fills the active size.
+        shared = env.CreateSharedBuffer(SharedSlots * FrameRing.MaxFrameBytes);
         core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson, env.BrowserVersionString);
         core.NavigationCompleted += (_, e) =>
         {
@@ -110,13 +116,16 @@ sealed class MainForm : Form
                 break;
             case FrameSent frame when frame.Slot is >= 0 and < (int)FrameRing.FrameSlots:
                 stats.Frame(frame.Seq, (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds - frame.At);
-                ring?.Write(frame.Seq, SharedSlot(frame.Slot));
+                if (ring is not null) ring.Write(frame.Seq, SharedSlot(frame.Slot, ring.ActiveFrameBytes));
                 break;
             case PausedCardSent paused when paused.Slot == (int)FrameRing.PausedSlot:
-                ring?.WritePaused(SharedSlot(paused.Slot));
+                if (ring is not null) ring.WritePaused(SharedSlot(paused.Slot, ring.ActiveFrameBytes));
                 break;
             case FrameFailed:
                 stats.FrameError();
+                break;
+            case InstallAudioDriver:
+                if (!VbCableInstaller.TryStart(out string message)) Console.Error.WriteLine("vb-cable: " + message);
                 break;
             default:
                 // Unknown, malformed, or a slot out of range: counted, never thrown back into WebView2.
@@ -125,8 +134,10 @@ sealed class MainForm : Form
         }
     }
 
-    unsafe ReadOnlySpan<byte> SharedSlot(int slot) =>
-        new((byte*)shared!.Buffer + (long)slot * FrameRing.FrameBytes, (int)FrameRing.FrameBytes);
+    // The shared buffer has four slots of FrameRing.MaxFrameBytes each (slot 3 is the paused card); only the first
+    // ActiveFrameBytes of a slot are the live frame.
+    unsafe ReadOnlySpan<byte> SharedSlot(int slot, uint frameBytes) =>
+        new((byte*)shared!.Buffer + (long)slot * FrameRing.MaxFrameBytes, (int)frameBytes);
 
     void WriteStatus(string state, string url, string? ui, string webview2, string? error)
     {

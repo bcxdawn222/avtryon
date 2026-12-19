@@ -1,7 +1,8 @@
 // Test feeder: writes frames into the real frame ring at a chosen rate with the reference Writer, so the camera's
 // 30 fps pacing can be measured against slow or uneven input (PR2 perf: 6 / 17 / 24 / 30 fps).
-//   ring_feeder.exe --fps 17 --seconds 12
-// Frames are flat grey levels that change every frame; the paused card slot is left as the host wrote it.
+//   ring_feeder.exe --fps 17 --seconds 12 [--width 1920 --height 1080]
+// Frames are flat grey levels of the chosen supported size (default 1280x720) that change every frame; the paused card
+// slot is left as the host wrote it when the size stays the same.
 // Only for measurement: do not run it while the host is running, both would write the ring.
 #include <windows.h>
 #include <timeapi.h>
@@ -23,6 +24,7 @@ static uint64_t NowUs() {
 
 int wmain(int argc, wchar_t** argv) {
   double fps = 30, seconds = 10;
+  uint32_t width = kWidth, height = kHeight;
   wchar_t programData[MAX_PATH] = L"C:\\ProgramData";
   GetEnvironmentVariableW(L"ProgramData", programData, MAX_PATH);
   std::wstring path = std::wstring(programData) + L"\\avtryon\\frames.ring";
@@ -30,6 +32,12 @@ int wmain(int argc, wchar_t** argv) {
     if (std::wstring(argv[i]) == L"--fps") fps = _wtof(argv[++i]);
     else if (std::wstring(argv[i]) == L"--seconds") seconds = _wtof(argv[++i]);
     else if (std::wstring(argv[i]) == L"--path") path = argv[++i];
+    else if (std::wstring(argv[i]) == L"--width") width = static_cast<uint32_t>(_wtoi(argv[++i]));
+    else if (std::wstring(argv[i]) == L"--height") height = static_cast<uint32_t>(_wtoi(argv[++i]));
+  }
+  if (!SizeOk(width, height)) {
+    std::printf("{\"error\":\"unsupported size\",\"width\":%u,\"height\":%u}\n", width, height);
+    return 2;
   }
   HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -44,8 +52,9 @@ int wmain(int argc, wchar_t** argv) {
     return 2;
   }
   timeBeginPeriod(1);
-  Writer writer(base, GetCurrentProcessId());
-  std::vector<uint8_t> frame(kFrameBytes);
+  Writer writer(base, GetCurrentProcessId(), width, height);
+  const size_t pixels = static_cast<size_t>(width) * height;
+  std::vector<uint8_t> frame(FrameBytesOf(width, height));
   const uint64_t start = NowUs(), end = start + static_cast<uint64_t>(seconds * 1e6);
   const double periodUs = 1e6 / fps;
   uint32_t seq = 0;
@@ -56,11 +65,12 @@ int wmain(int argc, wchar_t** argv) {
       continue;
     }
     ++seq;
-    std::memset(frame.data(), 32 + seq % 192, kWidth * kHeight);
-    std::memset(frame.data() + kWidth * kHeight, 128, kFrameBytes - kWidth * kHeight);
+    std::memset(frame.data(), 32 + seq % 192, pixels);
+    std::memset(frame.data() + pixels, 128, frame.size() - pixels);
     writer.Write(seq, NowUs(), frame.data());
   }
   timeEndPeriod(1);
-  std::printf("{\"fps\":%.1f,\"seconds\":%.2f,\"written\":%u}\n", fps, (NowUs() - start) / 1e6, seq);
+  std::printf("{\"fps\":%.1f,\"seconds\":%.2f,\"width\":%u,\"height\":%u,\"written\":%u}\n", fps,
+              (NowUs() - start) / 1e6, width, height, seq);
   return 0;
 }
