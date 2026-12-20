@@ -15,6 +15,9 @@ function memoryBook(exhaustAfter = Infinity) {
   const book: SessionBook = {
     authorize: () => 'ok',
     claim: (t) => (sessions.has(t.id) ? false : (sessions.set(t.id, { id: null, beats: 0 }), true)),
+    stopped: () => {},
+    pending: () => false,
+    firstGrace: () => 2,
     unclaim: (t) => void sessions.delete(t.id),
     bind: (t, id, model) => {
       const s = sessions.get(t.id);
@@ -105,10 +108,10 @@ test('one ticket opens one session', async () => {
   assert.equal(calls.length, 1);
 });
 
-test('a failed upstream gives the slot back', async () => {
+test('an explicit upstream rejection gives the slot back', async () => {
   let down = true;
-  const { send } = setup({ reply: () => (down ? new Error('offline') : { status: 200, body: { data: { sessionUid: 'sess-2' } } }) });
-  assert.equal((await send(openSession)).status, 502);
+  const { send } = setup({ reply: () => (down ? { status: 400, body: { success: false } } : { status: 200, body: { data: { sessionUid: 'sess-2' } } }) });
+  assert.equal((await send(openSession)).status, 400);
   down = false;
   assert.equal((await send(openSession)).status, 200);
 });
@@ -314,7 +317,7 @@ test('concurrent revoked heartbeats share a single cleanup task', async () => {
     calls.push(`${init.method} ${url}`);
     if (init.method === 'DELETE') {
       await deleteGate;
-      return new Response('{}', { status: 200 });
+      return Response.json({ success: true });
     }
     return new Response(JSON.stringify({ success: true, data: { sessionUid: 'sess-c', modelUid: 'model-c' } }), { status: 200 });
   }) as typeof fetch;
@@ -365,4 +368,84 @@ test('at capacity the cleanup registry evicts finished tasks and never a running
   release(true);
   await running.done;
   assert.equal(tries, 1);
+});
+
+test('only the fixed SDK preset is accepted by the HTTP relay', async () => {
+  const { send, calls } = setup();
+  await send(openSession);
+  const params = { model: 'default', face_replace: false, size: [720, 1280], min_bitrate: 100, max_bitrate: 3000,
+    ref_image_path: GARMENT, mirror: false, prompt: 'coat' };
+  const relay = (changes: object) => send({ endpoint: 'relay', body: { sessionId: 'sess-1', modelId: 'model-1',
+    data: { event: 'start', xid: 'x', uid: 'task1', user_id: 'test', runtime: { platform: 'web' }, params: { ...params, ...changes } } } });
+  assert.equal((await relay({})).status, 200);
+  for (const change of [{ model: 'other' }, { size: [1920, 1080] }, { face_replace: true }, { target_size: [720, 1440] }, { tier: 2 }]) {
+    assert.equal((await relay(change)).status, 400);
+  }
+  assert.equal(calls.length, 2);
+});
+
+test('first heartbeat allowance never exceeds observed server time; accepted is not a final stop', async () => {
+  const { send, calls } = setup({ reply: call => call.method === 'DELETE' ? { status: 202, body: { success: true } }
+    : { status: 200, body: { success: true, data: { sessionUid: 'sess-1' } } }, sleep: async () => {} });
+  await send(openSession);
+  await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: { firstHeartbeatGraceSeconds: 30 } });
+  assert.deepEqual(calls.at(-1)?.body, { firstHeartbeatGraceSeconds: 2 });
+  assert.equal((await send({ endpoint: 'close', sessionId: 'sess-1', body: undefined })).status, 502);
+});
+
+test('a terminal heartbeat stops local billing even with a successful transport envelope', async () => {
+  const { send, sessions, ticket, setNow } = setup({ reply: c => ({ status: 200, body: { success: true,
+    data: { sessionUid: 'sess-1', status: c.method === 'PUT' ? 'CLOSED' : 'ACTIVE' } } }) });
+  await send(openSession);
+  setNow(NOW + 3200);
+  const response = await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined });
+  assert.equal(response.status, 409);
+  assert.equal(sessions.get(ticket.id)?.closedAt, NOW + 3200);
+});
+
+test('an active or mismatched session acknowledgement cannot release the reservation', async () => {
+  for (const data of [{ sessionUid: 'sess-1', status: 'ACTIVE' }, { sessionUid: 'other', status: 'CLOSED' }]) {
+    const { send, idle } = setup({ reply: c => ({ status: 200, body: { success: true,
+      data: c.method === 'DELETE' ? data : { sessionUid: 'sess-1' } } }), sleep: async () => {} });
+    await send(openSession);
+    assert.equal((await send({ endpoint: 'close', sessionId: 'sess-1', body: undefined })).status, 502);
+    await idle();
+  }
+});
+
+test('after exhausted DELETE retries, disable the temporary key but keep the reservation and redact failures', async () => {
+  const { book } = memoryBook();
+  let released = false;
+  book.stopped = () => { released = true; };
+  const warnings: string[] = [];
+  const ticket: Ticket = { key: 'tk-mock-only', accountId: 1, expiresAt: NOW + 60000, model: 'x2.1', id: newTicketId(), scope: 'tryon', refHash: null };
+  const up = upstream(call => {
+    if (call.method === 'POST') return Response.json({ success: true, data: { sessionUid: 'session-1' } });
+    if (call.method === 'PUT') return new Error(call.url);
+    return new Response(null, { status: 503 });
+  });
+  const forward = createForwarder({ config: { ...config, xmax: { ...config.xmax, apiKey: 'uk-mock-only' } },
+    book, fetchImpl: up.fetchImpl, now: () => NOW, garmentAllowed: () => false, sleep: async () => {}, warn: m => warnings.push(m) });
+  const token = sealTicket(SECRET, ticket);
+  await forward({ ...openSession, token });
+  const result = await forward({ endpoint: 'close', sessionId: 'session-1', token, body: undefined });
+  await forward.idle();
+  assert.equal(result.status, 503);
+  assert.deepEqual(up.calls.map(c => c.method), ['POST', 'DELETE', 'DELETE', 'DELETE', 'DELETE', 'PUT']);
+  assert.equal(released, false);
+  assert.ok(warnings.length > 0);
+  assert.doesNotMatch(JSON.stringify([warnings, result]), /tk-mock|uk-mock|temporary-api-key/);
+});
+
+test('an interrupted or mismatched heartbeat stops only the current session', async () => {
+  for (const beat of [new Error('transport interrupted'), Response.json({ success: true, data: { sessionUid: 'different', status: 'ACTIVE' } })]) {
+    const { send, calls, idle } = setup({ reply: c => c.method === 'PUT' ? beat
+      : Response.json({ success: true, data: { sessionUid: 'sess-1' } }) });
+    await send(openSession);
+    const result = await send({ endpoint: 'heartbeat', sessionId: 'sess-1', body: undefined });
+    await idle();
+    assert.equal(result.status, 502);
+    assert.deepEqual(calls.map(c => c.method), ['POST', 'PUT', 'DELETE']);
+    assert.equal(calls.at(-1)?.url, 'https://up.example/v1/session/sess-1');
+  }
 });

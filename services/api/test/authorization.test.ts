@@ -33,7 +33,7 @@ function setup(t: TestContext, balance = 120_000) {
   const calls: string[] = [];
   const app = buildApp({ db, config, puzzle, now: () => time, fetchImpl: async (url, init) => {
     calls.push(`${init?.method} ${new URL(String(url)).pathname}`);
-    if (String(url).endsWith('/temporary-api-key')) return Response.json({ data: { temporaryApiKey: 'temporary-mock' } });
+    if (String(url).endsWith('/temporary-api-key')) return Response.json({ success: true, code: 200, data: { status: 'active', pointsLimit: 600, remainingPoints: 600, temporaryApiKey: 'tk-mock', expireTimestamp: time + 900000 } });
     if (String(url).endsWith('/session')) return Response.json({ data: { sessionUid: 'a1', modelUid: 'm1' } });
     return Response.json({ success: true });
   } });
@@ -62,7 +62,8 @@ test('web login is cookie-only; reject cross-site writes, mixed credentials and 
   const setCookie = String(first.headers['set-cookie']);
   assert.match(setCookie, /Path=\/avtryon\/api\/; Secure; HttpOnly; SameSite=Strict$/);
   const cookie = setCookie.split(';')[0];
-  const h = { cookie, origin };
+  const page = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie, origin } });
+  const h = { cookie, origin, 'x-mira-page': page.json().pageSession };
   for (const headers of [{ cookie }, { ...h, origin: 'https://other.test' }, { ...h, 'sec-fetch-site': 'cross-site' },
     { ...h, authorization: 'Bearer different' }]) {
     assert.equal((await post('ticket', headers)).statusCode, 403);
@@ -211,3 +212,46 @@ for (const reason of ['expiry', 'logout', 'disabled', 'desktop expiry']) {
     assert.deepEqual(calls, []);
   });
 }
+
+test('web page account must match current login before reading private data, uploading or spending', async t => {
+  const { app, db, account, post, calls, left } = setup(t);
+  const second = createAccount(db, 'second', 72000, Date.now());
+  const session = async (invite: string) => {
+    const login = await inviteLogin(app, invite, web);
+    const cookie = String(login.headers['set-cookie']).split(';')[0];
+    const me = await app.inject({ method: 'GET', url: '/api/me', headers: { ...web, cookie } });
+    assert.equal(me.statusCode, 200);
+    return { ...web, cookie, 'x-mira-page': me.json().pageSession };
+  };
+  const first = await session(account.inviteCode);
+  const other = await session(second.inviteCode);
+  const stale = { ...first, cookie: other.cookie };
+  assert.notEqual(first['x-mira-page'], other['x-mira-page']);
+  for (const url of ['/api/me', '/api/me/ledger', '/api/characters']) {
+    assert.equal((await app.inject({ method: 'GET', url, headers: stale })).statusCode, 401);
+  }
+  for (const path of ['ticket', 'logout', 'characters', 'garments', 'orders', 'me/revoke-desktop']) {
+    assert.equal((await post(path, stale)).json().code, 'SESSION_CHANGED');
+  }
+  assert.equal((await post('ticket', { ...web, cookie: other.cookie })).statusCode, 401);
+  assert.equal((await post('ticket', other, { tier: 2 })).statusCode, 400);
+  assert.deepEqual(calls, []);
+  assert.equal((await post('ticket', other)).statusCode, 200);
+  assert.equal(left(), 120000);
+});
+
+test('the server closes an unattended session at balance exhaustion and repeat settlement cannot debit it', async t => {
+  const { login, ticket, open, tick, left, calls, close, spent, post } = setup(t, 2500);
+  const h = await login();
+  const key = await ticket(h);
+  assert.equal((await open(key)).statusCode, 200);
+  tick(3100);
+  await new Promise(resolve => setTimeout(resolve, 1250));
+  assert.equal(left(), 0);
+  assert.equal(spent(), 1);
+  assert.deepEqual(calls.slice(2), ['DELETE /v1/session/a1']);
+  await close(key);
+  assert.equal((await post('ticket', h)).statusCode, 402);
+  assert.equal(spent(), 1);
+  assert.equal(calls.length, 3);
+});

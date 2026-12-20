@@ -9,7 +9,7 @@ export type LoginPuzzle = { id: string; image: string; piece: string };
 
 export type Me = { readonly name: string; readonly balanceMs: number };
 export type UsageSession = { readonly startedAt: number; readonly chargedMs: number; readonly state: 'open' | 'closed' };
-export type Usage = { readonly balanceMs: number; readonly sessions: readonly UsageSession[] };
+export type Usage = { readonly stopPending?: boolean; readonly balanceMs: number; readonly sessions: readonly UsageSession[] };
 export type GarmentKind = 'top' | 'bottom' | 'dress';
 export type Garment = {
   readonly id: string;
@@ -109,9 +109,11 @@ export function createApi(
   const token = ref(saved?.getItem(KEY) ?? null);
   const signedIn = ref(token.value !== null);
   let generation = 0;
+  let pageSession: string | undefined;
 
   function clearSession(): void {
     generation++;
+    pageSession = undefined;
     token.value = null;
     saved?.removeItem(KEY);
     signedIn.value = false;
@@ -126,7 +128,9 @@ export function createApi(
   async function restore(): Promise<void> {
     if (!web) return;
     try {
-      await call('GET', '/me');
+      const account = await call<{ pageSession?: unknown }>('GET', '/me');
+      if (typeof account.pageSession !== 'string' || !account.pageSession) throw new ApiError(502, 'UPDATE_REQUIRED', '服务版本不匹配，请稍后刷新');
+      pageSession = account.pageSession;
       signedIn.value = true;
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 401)) throw error;
@@ -138,6 +142,10 @@ export function createApi(
     const current = generation;
     const headers: Record<string, string> = web ? { 'X-Mira-Web': '1' } : {};
     const loginCall = path === '/login' || path === '/login/puzzle';
+    if (web && !loginCall) {
+      if (pageSession) headers['X-Mira-Page'] = pageSession;
+      else if (path !== '/me') throw new ApiError(401, 'SESSION_CHANGED', '请重新确认登录账号');
+    }
     const sentToken = token.value;
     if (sentToken && !loginCall) headers.Authorization = `Bearer ${sentToken}`;
     if (body instanceof Blob) headers['Content-Type'] = body.type;
@@ -171,7 +179,7 @@ export function createApi(
       if (web) {
         const result = await call<{ signedIn?: boolean }>('POST', '/login', { ...request, remember });
         if (result?.signedIn !== true) throw new ApiError(502, 'BAD_LOGIN_REPLY', '登录未完成，请重试');
-        generation++;
+        clearSession();
         await restore();
         if (!signedIn.value) throw new ApiError(401, 'COOKIES_REQUIRED', '请允许此网站使用 Cookie 后重新登录');
         return;

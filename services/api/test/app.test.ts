@@ -30,7 +30,7 @@ function setup(balanceMs = 3_600_000) {
     const headers = init.headers as Record<string, string>;
     calls.push({ method: init.method!, url, key: headers['X-Api-Key']! });
     const body = url.endsWith('/temporary-api-key')
-      ? { data: { temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } }
+      ? { success: true, code: 200, data: { status: 'active', pointsLimit: 600, remainingPoints: 600, temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } }
       : url.endsWith('/session') ? { success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } } : { success: true };
     return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;

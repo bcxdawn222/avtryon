@@ -53,7 +53,11 @@ function setup(options: {
   pointsStatus?: number;
   rejectAdmin?: boolean;
   onSessionCreate?: () => Promise<void>;
+  onKey?: () => Response;
   onDelete?: (attempt: number) => Response;
+  onStatus?: () => Response;
+  onDeactivate?: () => Response;
+  onBeat?: () => Response;
   sleep?: (ms: number) => Promise<void>;
 } = {}) {
   const config = options.config ?? makeConfig();
@@ -66,6 +70,9 @@ function setup(options: {
     calls.push({ method: init.method!, url, headers: (init.headers ?? {}) as Record<string, string>, body: init.body });
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     if (init.method === 'DELETE' && options.onDelete) return options.onDelete(++deleteAttempts);
+    if (url.endsWith('/inactive') && options.onDeactivate) return options.onDeactivate();
+    if (url.endsWith('/heartbeat') && options.onBeat) return options.onBeat();
+    if (url.endsWith('/status') && options.onStatus) return options.onStatus();
     if (url.endsWith('/points/balance')) {
       if (options.pointsBalance === null) return new Response('boom', { status: options.pointsStatus ?? 502 });
       return json({ success: true, data: { currentBalance: options.pointsBalance ?? '1200.5' } });
@@ -74,7 +81,8 @@ function setup(options: {
       return json({ data: { credentials: { accessKeyId: 'AKID', secretAccessKey: 'SECRET', sessionToken: 'STS' }, bucket: 'bkt-1', region: 'ap-shanghai', prefix: 'upload/admin/' } });
     }
     if (url.startsWith(`https://${COS_HOST}/`)) return new Response(null, { status: options.cosDown ? 403 : 200 });
-    if (url.endsWith('/temporary-api-key')) return json({ data: { temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } });
+    if (url.endsWith('/temporary-api-key') && options.onKey) return options.onKey();
+    if (url.endsWith('/temporary-api-key')) return json({ success: true, code: 200, data: { status: 'active', pointsLimit: 600, remainingPoints: 600, temporaryApiKey: TEMPORARY, expireTimestamp: Math.floor(now / 1000) + 900 } });
     if (url.endsWith('/session')) {
       if (options.onSessionCreate) await options.onSessionCreate();
       return json({ success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } });
@@ -579,4 +587,170 @@ test('overview pointsBalance is null when snapshot is stale (> 15 min) and Xmax 
   db.prepare('INSERT INTO points_snapshot (at, balance) VALUES (?, ?)').run(now() - 5 * 60_000, 1450);
   const ovFresh = (await app.inject({ method: 'GET', url: '/api/admin/overview' })).json() as Overview;
   assert.equal(ovFresh.pointsBalance, 1450);
+});
+
+test('minute allocations reconcile with the user ledger, reject stale submissions and protect live time', async t => {
+  const { app, db, audits, tick } = setup();
+  t.after(async () => { await app.close(); db.close(); });
+  const created = (await app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: 'minutes', hours: 1 / 60 } })).json();
+  const { auth } = await signIn(app, created.inviteCode);
+  const headers = { authorization: auth };
+  const adjust = (hours: number, expectedBalanceMs?: number) => app.inject({ method: 'POST',
+    url: `/api/admin/accounts/${created.account.id}/adjust`, payload: { hours, expectedBalanceMs } });
+  assert.equal((await adjust(0.00000001)).statusCode, 400);
+  const pair = await Promise.all([adjust(7 / 60, 60000), adjust(7 / 60, 60000)]);
+  assert.deepEqual(pair.map(r => r.statusCode).sort(), [200, 409]);
+  assert.equal((await adjust(-2 / 60, 480000)).json().balanceMs, 360000);
+  const key = (await app.inject({ method: 'POST', url: '/api/ticket', headers })).json().ticket;
+  assert.equal((await rt(app, key, 'POST', '/api/rt/session', { model: 'x2.1' })).statusCode, 200);
+  tick(1250);
+  assert.equal((await adjust(-1)).json().code, 'TIME_RESERVED');
+  assert.equal((await rt(app, key, 'DELETE', '/api/rt/session/sess-1')).statusCode, 200);
+  assert.equal((await adjust(-1)).json().balanceMs, 0);
+  assert.equal(audits.at(-1)?.detail.deltaMs, -358750);
+  const ledger = (await app.inject({ method: 'GET', url: '/api/me/ledger', headers })).json();
+  assert.deepEqual(ledger.items.map((r: { deltaMs: number }) => r.deltaMs), [-358750, -1250, -120000, 420000, 60000]);
+});
+
+test('unconfirmed stop freezes new tickets, pre-issued starts and withdrawals until acknowledged', async t => {
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  const { app, db, calls, tick } = setup({ onDelete: n => new Response(null, { status: n < 3 ? 503 : 204 }), sleep: () => wait });
+  t.after(async () => { finish(); await app.close(); db.close(); });
+  const account = createAccount(db, 'pending', 180000, Date.now());
+  const { auth } = await signIn(app, account.inviteCode);
+  const headers = { authorization: auth };
+  const issue = () => app.inject({ method: 'POST', url: '/api/ticket', headers });
+  const key = (await issue()).json().ticket;
+  const spare = (await issue()).json().ticket;
+  const open = (token: string) => rt(app, token, 'POST', '/api/rt/session', { model: 'x2.1' });
+  assert.equal((await open(key)).statusCode, 200);
+  tick(2500);
+  assert.equal((await rt(app, key, 'DELETE', '/api/rt/session/sess-1')).statusCode, 503);
+  const usage = async () => (await app.inject({ method: 'GET', url: '/api/me/usage', headers })).json();
+  assert.equal((await usage()).stopPending, true);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/accounts' })).json()[0].stopPending, true);
+  assert.equal((await issue()).json().code, 'STOP_PENDING');
+  assert.equal((await open(spare)).statusCode, 409);
+  const adjust = () => app.inject({ method: 'POST', url: `/api/admin/accounts/${account.id}/adjust`, payload: { hours: -1 / 60 } });
+  assert.equal((await adjust()).json().code, 'TIME_RESERVED');
+  assert.equal((await usage()).balanceMs, 177500);
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.filter(c => c.method === 'DELETE').length, 3);
+  assert.equal((await usage()).stopPending, undefined);
+  assert.equal((await adjust()).json().balanceMs, 117500);
+  assert.equal((await open(spare)).statusCode, 200);
+});
+
+test('uncertain session creation remains reserved, without charging an unconfirmed start', async t => {
+  const { app, db, tick, calls } = setup({ onSessionCreate: async () => { throw new Error('timeout'); },
+    onDeactivate: () => Response.json({ success: true, code: 200, data: { temporaryApiKey: TEMPORARY, status: 'inactive' } }) });
+  t.after(async () => { await app.close(); db.close(); });
+  const account = createAccount(db, 'uncertain', 180000, Date.now());
+  const { auth } = await signIn(app, account.inviteCode);
+  const headers = { authorization: auth };
+  const issue = () => app.inject({ method: 'POST', url: '/api/ticket', headers });
+  const key = (await issue()).json().ticket;
+  assert.equal((await rt(app, key, 'POST', '/api/rt/session', { model: 'x2.1' })).statusCode, 502);
+  assert.equal(calls.at(-1)?.method, 'PUT');
+  assert.ok(calls.at(-1)?.url === `${UPSTREAM}/temporary-api-key/${TEMPORARY}/inactive`);
+  assert.ok(calls.at(-1)?.headers['X-Api-Key'] === PERMANENT);
+  tick(2 * STALE_MS);
+  assert.equal((await issue()).json().code, 'STOP_PENDING');
+  assert.equal(db.prepare('SELECT balance_ms FROM account WHERE id = ?').get(account.id)?.balance_ms, 180000);
+});
+
+test('server checks the pending session ID and records terminal credit without a second debit', async t => {
+  let code = 200;
+  let sessionUid = 'unrelated';
+  let status = 'CLOSED';
+  const { app, db, calls, now } = setup({ onStatus: () => Response.json({ success: true, code, data: { sessionUid, status, consumedCredit: 7 } }) });
+  t.after(async () => { await app.close(); db.close(); });
+  const account = createAccount(db, 'reconcile', 123000, now());
+  const { auth } = await signIn(app, account.inviteCode);
+  db.prepare(`INSERT INTO session (ticket_id, account_id, state, claimed_at, xmax_session_id, closed_at, charged_ms, stop_pending)
+    VALUES ('old', ?, 'closed', ?, 'own', ?, 3000, 1)`).run(account.id, now() - 3000, now());
+  const issue = () => app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } });
+  assert.equal((await issue()).json().code, 'STOP_PENDING');
+  sessionUid = 'own';
+  status = 'ACTIVE';
+  assert.equal((await issue()).json().code, 'STOP_PENDING');
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+  status = 'TIMEOUT';
+  code = 503;
+  assert.equal((await issue()).json().code, 'STOP_PENDING');
+  code = 200;
+  assert.equal((await issue()).statusCode, 200);
+  const row = db.prepare('SELECT upstream_credit, charged_ms, stop_pending FROM session').get();
+  assert.equal(row?.upstream_credit, 7);
+  assert.equal(row?.charged_ms, 3000);
+  assert.equal(row?.stop_pending, 0);
+  assert.equal(db.prepare('SELECT balance_ms FROM account').get()?.balance_ms, 123000);
+  const request = calls.at(-1)?.body;
+  assert.ok(typeof request === 'string');
+  assert.deepEqual(JSON.parse(request), { expireSeconds: 900, pointsLimit: 600, temporaryApiKeySessionLimit: 1 });
+});
+
+test('an unpriced model cannot issue a ticket', async t => {
+  const { app, db, calls, now } = setup({ config: makeConfig({ XMAX_MODEL: 'unpriced' }) });
+  t.after(async () => { await app.close(); db.close(); });
+  const { auth } = await signIn(app, createAccount(db, 'unpriced', 120000, now()).inviteCode);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } })).json().code, 'UNPRICED_MODEL');
+  assert.deepEqual(calls, []);
+});
+
+test('the balance and ledger roll back together if adjustment audit fails', async t => {
+  const { app, db, ctx, now } = setup();
+  t.after(async () => { await app.close(); db.close(); });
+  const account = createAccount(db, 'atomic', 120000, now());
+  ctx.audit = () => { throw new Error('audit unavailable'); };
+  const reply = await app.inject({ method: 'POST', url: `/api/admin/accounts/${account.id}/adjust`, payload: { hours: 1 } });
+  assert.equal(reply.statusCode, 500);
+  assert.equal(db.prepare('SELECT balance_ms FROM account').get()?.balance_ms, 120000);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM wallet_ledger').get()?.n, 1);
+});
+
+test('opening credit and account roll back when admin audit is unavailable', async t => {
+  const { app, db, ctx } = setup();
+  t.after(async () => { await app.close(); db.close(); });
+  ctx.audit = () => { throw new Error('audit unavailable'); };
+  const result = await app.inject({ method: 'POST', url: '/api/admin/accounts', payload: { name: 'atomic', hours: 0.5 } });
+  assert.equal(result.statusCode, 500);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account').get()?.n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM wallet_ledger').get()?.n, 0);
+});
+
+test('upstream quota rejection stops billing immediately without another client heartbeat', async t => {
+  const { app, db, tick, now, calls } = setup({ onBeat: () => Response.json({ success: false, code: 46019 }) });
+  t.after(async () => { await app.close(); db.close(); });
+  const { auth } = await signIn(app, createAccount(db, 'limited', 120000, now()).inviteCode);
+  const key = (await app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } })).json().ticket;
+  await rt(app, key, 'POST', '/api/rt/session', { model: 'x2.1' });
+  tick(5200);
+  const beat = await rt(app, key, 'PUT', '/api/rt/session/sess-1/heartbeat');
+  assert.equal(beat.statusCode, 502);
+  assert.equal(calls.at(-1)?.method, 'DELETE');
+  assert.equal(db.prepare('SELECT state FROM session').get()?.state, 'closed');
+  tick(4000);
+  await rt(app, key, 'DELETE', '/api/rt/session/sess-1');
+  assert.equal(db.prepare('SELECT balance_ms FROM account').get()?.balance_ms, 114800);
+  assert.equal(calls.filter(c => c.method === 'DELETE').length, 1);
+});
+
+test('only usable temporary keys within the configured limit may back a ticket', async t => {
+  let fields: Record<string, unknown> = {};
+  const { app, db, now } = setup({ onKey: () => Response.json({ success: true, code: 200,
+    data: { temporaryApiKey: TEMPORARY, status: 'active', pointsLimit: 600, remainingPoints: 600, expireTimestamp: now() + 900000, ...fields } }) });
+  t.after(async () => { await app.close(); db.close(); });
+  const { auth } = await signIn(app, createAccount(db, 'quota', 60000, now()).inviteCode);
+  const issue = () => app.inject({ method: 'POST', url: '/api/ticket', headers: { authorization: auth } });
+  for (fields of [{ temporaryApiKey: PERMANENT }, { pointsLimit: 601 }, { status: 'inactive' }, { remainingPoints: 0 }, { expireTimestamp: now() - 1 }]) {
+    const reply = await issue();
+    assert.equal(reply.statusCode, 502);
+    assert.ok(!reply.body.includes(TEMPORARY) && !reply.body.includes(PERMANENT));
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rt_grant').get()?.n, 0);
+  fields = { expireTimestamp: new Date(now() + 30000).toISOString(), remainingPoints: 600 };
+  assert.equal((await issue()).json().expiresAt, now() + 30000);
 });

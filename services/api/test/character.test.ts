@@ -37,7 +37,7 @@ function setup(options: { cosDown?: boolean } = {}) {
       return json({ data: { credentials: { accessKeyId: 'AKID', secretAccessKey: 'SECRET', sessionToken: 'STS-TOKEN' }, bucket: 'bkt-1', region: 'ap-shanghai', prefix: 'upload/u1/' } });
     }
     if (url.startsWith(`https://${COS_HOST}/`)) return new Response(null, { status: options.cosDown ? 403 : 200 });
-    if (url.endsWith('/temporary-api-key')) return json({ data: { temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } });
+    if (url.endsWith('/temporary-api-key')) return json({ success: true, code: 200, data: { status: 'active', pointsLimit: 600, remainingPoints: 600, temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } });
     if (url.endsWith('/session')) return json({ success: true, data: { sessionUid: 'sess-1', modelUid: 'model-1' } });
     return json({ success: true });
   }) as typeof fetch;

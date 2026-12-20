@@ -1,8 +1,11 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Config } from './config.ts';
 
-// The calls made with the permanent key: a temporary key, and uploading a picture to Xmax's COS bucket (after
-// shanshang apps/server/src/lib/xmax.js).
+// Server-only Xmax calls. See https://platform.xmaxai.com/docs/authentication for key and session status.
+function successData(payload: unknown): Record<string, unknown> | undefined {
+  return isObject(payload) && payload.success === true && (payload.code === undefined || payload.code === 200)
+    && isObject(payload.data) ? payload.data : undefined;
+}
 
 export class UpstreamError extends Error {}
 
@@ -14,18 +17,55 @@ export async function issueTemporaryKey(config: Config, fetchImpl: typeof fetch,
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-Key': apiKey },
-      body: JSON.stringify({ expireSeconds: keyExpireSeconds, pointsLimit: keyPointsLimit }),
+      body: JSON.stringify({ expireSeconds: keyExpireSeconds, pointsLimit: keyPointsLimit, temporaryApiKeySessionLimit: 1 }),
       signal: AbortSignal.timeout(10_000),
     });
-    const payload = (await res.json()) as { data?: Record<string, unknown> };
-    data = res.ok ? payload?.data : undefined;
+    data = res.ok ? successData(await res.json()) : undefined;
   } catch {
     throw new UpstreamError('temporary key request failed');
   }
   const key = data?.temporaryApiKey;
-  if (typeof key !== 'string' || !key) throw new UpstreamError('no temporary key in the response');
-  const cap = now + keyExpireSeconds * 1000;
-  return { key, expiresAt: Math.min(cap, upstreamExpiry(data?.expireTimestamp) ?? cap) };
+  const expiry = upstreamExpiry(data?.expireTimestamp);
+  if (!data || typeof key !== 'string' || !key.startsWith('tk-') || key === apiKey || data.status !== 'active'
+    || data.pointsLimit !== keyPointsLimit || typeof data.remainingPoints !== 'number' || !Number.isSafeInteger(data.remainingPoints)
+    || data.remainingPoints <= 0 || data.remainingPoints > keyPointsLimit || expiry === null || expiry <= now) {
+    throw new UpstreamError('invalid temporary key or quota');
+  }
+  return { key, expiresAt: Math.min(now + keyExpireSeconds * 1000, expiry) };
+}
+
+// Xmax authentication docs: inactivation blocks future authentication, not proof that a live session stopped.
+// The provider requires the key in the URL. Never propagate the URL, response or transport exception.
+export async function deactivateTemporaryKey(config: Config, fetchImpl: typeof fetch, key: string): Promise<boolean> {
+  if (!config.xmax.apiKey || !key.startsWith('tk-')) return false;
+  try {
+    const response = await fetchImpl(`${config.xmax.apiBase}/temporary-api-key/${encodeURIComponent(key)}/inactive`, {
+      method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(3000),
+      headers: { Accept: 'application/json', 'X-Api-Key': config.xmax.apiKey },
+    });
+    if (!response.ok) return false;
+    const data = successData(await response.json());
+    return data?.temporaryApiKey === key && data.status === 'inactive';
+  } catch {
+    return false;
+  }
+}
+
+/** Only a matching terminal session is proof of shutdown. Credits are provider units, never user milliseconds. */
+export async function terminalCredit(config: Config, fetchImpl: typeof fetch, sessionId: string): Promise<number | null> {
+  try {
+    const response = await fetchImpl(`${config.xmax.apiBase}/session/${encodeURIComponent(sessionId)}/status`, {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(3000),
+      headers: { Accept: 'application/json', 'X-Api-Key': config.xmax.apiKey },
+    });
+    if (!response.ok) return null;
+    const data = successData(await response.json());
+    if (!data || data.sessionUid !== sessionId || (data.status !== 'CLOSED' && data.status !== 'TIMEOUT')) return null;
+    const credit = data.consumedCredit;
+    return typeof credit === 'number' && Number.isSafeInteger(credit) && credit >= 0 ? credit : null;
+  } catch {
+    return null; // No proof of shutdown: retain the reservation for the next check.
+  }
 }
 
 export const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;

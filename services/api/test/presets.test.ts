@@ -17,7 +17,7 @@ test('bundled presets: seeded once, listed with categories/prompts and served as
   });
   const now = 1_800_000_000_000;
   const fakeFetch = (async (url: string) => url.endsWith('/temporary-api-key')
-    ? new Response(JSON.stringify({ data: { temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } }), { status: 200 })
+    ? new Response(JSON.stringify({ success: true, code: 200, data: { status: 'active', pointsLimit: 600, remainingPoints: 600, temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } }), { status: 200 })
     : new Response('{}', { status: 200 })) as typeof fetch;
   const app = buildApp({ puzzle, config, db, fetchImpl: fakeFetch, now: () => now });
   const account = createAccount(db, 'owner', 3_600_000, now);

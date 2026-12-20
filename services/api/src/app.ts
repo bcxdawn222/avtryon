@@ -2,7 +2,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { createReadStream, openAsBlob } from 'node:fs';
 import { accountFor, loginHash } from './accounts.ts';
 import { registerAdmin } from './admin/index.ts';
-import { canSpend, sqliteBook } from './book.ts';
+import { canSpend, sqliteBook, stopPending } from './book.ts';
 import { absoluteAssetUrl, listPublicCatalogCharacters, resolveCharacter, seedCatalogCharacters } from './catalog-characters.ts';
 import {
   imageTypeOf, listCharacters, liveCount, markUploaded, MAX_CHARACTERS, MAX_IMAGE_BYTES, recordImage, removeCharacter, sha256Hex,
@@ -25,7 +25,7 @@ import { closeAccountSessions, listAccountSessions } from './rt-sessions.ts';
 import { newTicketId, sealTicket, type Scope } from './ticket.ts';
 import { listUsageSessions } from './usage.ts';
 import { listLedger, parsePageQuery } from './wallet.ts';
-import { IMAGE_TYPES, issueTemporaryKey, uploadImage, UpstreamError } from './xmax.ts';
+import { IMAGE_TYPES, issueTemporaryKey, terminalCredit, uploadImage, UpstreamError } from './xmax.ts';
 
 export type AppDeps = {
   readonly config: Config;
@@ -109,9 +109,17 @@ export function buildApp({ config, db, fetchImpl, now, sleep, puzzle, logger = f
 
   // Only the listed pages may call. The bundled page is https://app.avtryon, the API may be on loopback, so Chromium
   // asks for private network access in the preflight.
+  // This label only detects a cookie replaced by another tab. It grants no access on its own.
+  const pageSession = (req: FastifyRequest) => sha256Hex(`page:${loginHash(authorization(req))}`);
   app.addHook('onRequest', async (req, reply) => {
     if (req.routeOptions.url?.startsWith('/api/admin/')) return;
     if (!trustedRequest(req, webOrigin)) return fail(reply, 403, 'BAD_ORIGIN', '请求来源不对');
+    const label = req.headers['x-mira-page'];
+    const route = req.routeOptions.url;
+    const paid = req.method === 'POST' && (route === '/api/ticket' || route === '/api/characters' || route === '/api/garments');
+    if (webClient(req) && (label !== undefined || paid) && label !== pageSession(req)) {
+      return fail(reply, 401, 'SESSION_CHANGED', '登录已变更，请刷新页面后重新确认账号');
+    }
     const origin = req.headers.origin;
     if (typeof origin === 'string' && config.allowedOrigins.includes(origin)) {
       reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
@@ -153,13 +161,13 @@ export function buildApp({ config, db, fetchImpl, now, sleep, puzzle, logger = f
   app.get('/api/me', async (req, reply) => {
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
-    return { name: account.name, balanceMs: account.balanceMs };
+    return { name: account.name, balanceMs: account.balanceMs, ...(webClient(req) && { pageSession: pageSession(req) }) };
   });
 
   app.get('/api/me/usage', async (req, reply) => {
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
-    return { balanceMs: account.balanceMs, sessions: listUsageSessions(db, account.id) };
+    return { balanceMs: account.balanceMs, sessions: listUsageSessions(db, account.id), ...(stopPending(db, account.id) && { stopPending: true }) };
   });
 
   app.get('/api/me/ledger', async (req, reply) => {
@@ -366,7 +374,12 @@ export function buildApp({ config, db, fetchImpl, now, sleep, puzzle, logger = f
     const account = signedIn(req);
     if (!account) return notSignedIn(reply);
     // { character: id } asks for a ticket bound to that picture; no body is a try-on ticket.
-    const asked = (req.body as { character?: unknown } | undefined)?.character;
+    const body = req.body;
+    if (body !== undefined && (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => k !== 'character'))) {
+      return fail(reply, 400, 'BAD_REQUEST', '参数不正确');
+    }
+    if (config.xmax.model !== 'x2.1') return fail(reply, 503, 'UNPRICED_MODEL', '当前规格未开放');
+    const asked = body && typeof body === 'object' && 'character' in body ? body.character : undefined;
     let scope: Scope = 'tryon';
     let refHash: string | null = null;
     if (asked !== undefined) {
@@ -379,11 +392,29 @@ export function buildApp({ config, db, fetchImpl, now, sleep, puzzle, logger = f
     if (!canSpend(db, account.id, now())) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
     if (!config.xmax.apiKey || !config.xmax.apiBase) return fail(reply, 503, 'ENGINE_NOT_CONFIGURED', '换装服务还没配置');
     if (!ticketLimit(String(account.id))) return fail(reply, 429, 'TOO_MANY_REQUESTS', '取凭证太频繁，请稍后再试');
+    // A known session can be reconciled after a restart, without storing its temporary key.
+    const cleanup = forward.enforce(false, account.id);
+    if (cleanup) await cleanup;
+    book.sweep(now());
+    const pending = db.prepare(`SELECT ticket_id, xmax_session_id FROM session
+      WHERE account_id = ? AND state = 'closed' AND stop_pending = 1 LIMIT 1`).get(account.id);
+    if (pending && typeof pending.xmax_session_id === 'string' && typeof pending.ticket_id === 'string') {
+      const credit = await terminalCredit(config, fetchImpl, pending.xmax_session_id);
+      if (credit !== null) db.prepare(`UPDATE session SET stop_pending = 0, upstream_credit = ?
+        WHERE ticket_id = ? AND account_id = ? AND xmax_session_id = ? AND state = 'closed'`).run(credit, pending.ticket_id, account.id, pending.xmax_session_id);
+    }
+    if (stopPending(db, account.id)) return fail(reply, 409, 'STOP_PENDING', '上一场关停待确认，请稍后再试');
+    if (cleanup || pending) {
+      if (!signedIn(req)) return notSignedIn(reply);
+      if (!canSpend(db, account.id, now())) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
+    }
     try {
       const { key, expiresAt: upstreamExpiry } = await issueTemporaryKey(config, fetchImpl, now());
       const expiresAt = Math.min(upstreamExpiry, account.expiresAt);
       if (!signedIn(req)) return notSignedIn(reply);
+      if (expiresAt <= now()) throw new UpstreamError('expired temporary key');
       if (!canSpend(db, account.id, now())) return fail(reply, 402, 'TIME_EXHAUSTED', '时长用完了');
+      if (stopPending(db, account.id)) return fail(reply, 409, 'STOP_PENDING', '上一场关停待确认，请稍后再试');
       const id = newTicketId();
       const ticket = sealTicket(config.ticketSecret, { key, accountId: account.id, expiresAt, model: config.xmax.model, id, scope, refHash });
       db.prepare('DELETE FROM rt_grant WHERE expires_at < ?').run(now() - 60_000);

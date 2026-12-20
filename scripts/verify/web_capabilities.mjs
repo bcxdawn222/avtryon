@@ -48,12 +48,13 @@ async function workbench(t, {
     if (path === '/avtryon/app/') return route.fulfill({ path: join(root, 'index.html') });
     if (/^\/avtryon\/app\/assets\/[\w-]+\.(css|js|svg)$/.test(path)) return route.fulfill({ path: join(root, path.slice(13)) });
     if (path === '/sample.svg') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
-    if (path === '/avtryon/api/me') return route.fulfill({ json: { name: '模拟', balanceMs: balance } });
+    if (path === '/avtryon/api/me') return route.fulfill({ json: { name: '模拟', pageSession: 'test-page', balanceMs: balance } });
     if (path === '/avtryon/api/garments' || path === '/avtryon/api/characters') return route.fulfill({ json: [] });
     if (path === '/avtryon/api/catalog/characters') return route.fulfill({ json: empty ? [] : [
       { id: 'c1', name: '模拟素材', url: origin + '/sample.svg', prompt: 'sample', width: 360, height: 640, bytes: 100, sort: 1 },
     ] });
     if (path === '/avtryon/api/ticket') {
+      assert.equal(route.request().headers()['x-mira-page'], 'test-page');
       calls.ticket++;
       return route.fulfill({ json: { ticket: 'local-only', model: 'x2.1', expiresAt: Date.now() + 900000 } });
     }

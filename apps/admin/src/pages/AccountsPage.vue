@@ -14,14 +14,15 @@ const errorText = ref('');
 // Create modal
 const createOpen = ref(false);
 const createName = ref('');
-const createHours = ref('10');
+const createMinutes = ref('');
 const createNote = ref('');
 const createError = ref('');
 const creating = ref(false);
 
 // Adjust modal
 const adjustTarget = ref<AccountRow | null>(null);
-const adjustHours = ref('5');
+const adjustMinutes = ref('');
+const reclaim = ref(false);
 const adjustReason = ref('');
 const adjustError = ref('');
 const adjusting = ref(false);
@@ -55,23 +56,24 @@ async function load(): Promise<void> {
 
 function openCreate(): void {
   createName.value = '';
-  createHours.value = '10';
+  createMinutes.value = '';
   createNote.value = '';
   createError.value = '';
   createOpen.value = true;
 }
 
 async function submitCreate(): Promise<void> {
+  if (creating.value) return;
   createError.value = '';
   const name = createName.value.trim();
-  const hours = Number(createHours.value);
+  const minutes = Number(createMinutes.value);
   const note = createNote.value.trim();
   if (!name || name.length > 30) {
     createError.value = '账号名需要 1 到 30 个字';
     return;
   }
-  if (!Number.isFinite(hours) || hours <= 0 || hours > 1000) {
-    createError.value = '初始时长需要在 0 到 1000 小时之间';
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60_000) {
+    createError.value = '请输入 1 到 60000 之间的整分钟数';
     return;
   }
   if (note.length > 200) {
@@ -81,7 +83,7 @@ async function submitCreate(): Promise<void> {
 
   creating.value = true;
   try {
-    const res = await call('POST /accounts', undefined, { name, hours, note: note || undefined });
+    const res = await call('POST /accounts', undefined, { name, hours: minutes / 60, note: note || undefined });
     accounts.value = [res.account, ...accounts.value];
     createOpen.value = false;
     inviteTitle.value = '账号已创建，请保存邀请码';
@@ -102,23 +104,25 @@ function closeInvite(): void {
 
 function openAdjust(acc: AccountRow): void {
   adjustTarget.value = acc;
-  adjustHours.value = '5';
+  adjustMinutes.value = '';
+  reclaim.value = false;
   adjustReason.value = '';
   adjustError.value = '';
 }
 
 async function submitAdjust(): Promise<void> {
-  if (!adjustTarget.value) return;
+  if (!adjustTarget.value || adjusting.value) return;
   adjustError.value = '';
-  const hours = Number(adjustHours.value);
-  if (!Number.isFinite(hours) || hours === 0 || hours < -1000 || hours > 1000) {
-    adjustError.value = '请输入 -1000 到 1000 之间且不为 0 的小时数';
+  const minutes = Number(adjustMinutes.value);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60_000) {
+    adjustError.value = '请输入 1 到 60000 之间的整分钟数';
     return;
   }
   adjusting.value = true;
   try {
     const updated = await call('POST /accounts/:id/adjust', { id: adjustTarget.value.id }, {
-      hours,
+      hours: (reclaim.value ? -minutes : minutes) / 60,
+      expectedBalanceMs: adjustTarget.value.balanceMs,
       reason: adjustReason.value.trim() || undefined,
     });
     replaceAccount(updated);
@@ -215,12 +219,12 @@ onMounted(load);
               <td class="num muted">{{ formatTime(acc.lastUsedAt) }}</td>
               <td>
                 <span class="badge" :class="acc.disabled ? 'err' : acc.live ? 'ok' : ''">
-                  {{ acc.disabled ? '已停用' : acc.live ? '使用中' : '正常' }}
+                  {{ acc.stopPending ? '关停待确认' : acc.disabled ? '已停用' : acc.live ? '使用中' : '正常' }}
                 </span>
               </td>
               <td>
                 <div class="row-actions">
-                  <button type="button" class="btn btn-sm" @click="openAdjust(acc)">加减时长</button>
+                  <button type="button" class="btn btn-sm" @click="openAdjust(acc)">分配 / 收回时长</button>
                   <button
                     v-if="!acc.disabled"
                     type="button"
@@ -251,8 +255,8 @@ onMounted(load);
             <input id="new-acc-name" v-model="createName" class="input" maxlength="30" placeholder="例如：直播间二号" />
           </div>
           <div class="field">
-            <label for="new-acc-hours">初始时长（小时，最多 1000）</label>
-            <input id="new-acc-hours" v-model="createHours" class="input num" type="number" step="0.5" min="0.1" max="1000" />
+            <label for="new-acc-hours">初始时长（分钟）</label>
+            <input id="new-acc-hours" v-model="createMinutes" class="input num" type="number" step="1" min="1" max="60000" />
           </div>
           <div class="field">
             <label for="new-acc-note">备注（可选）</label>
@@ -267,15 +271,22 @@ onMounted(load);
       </div>
     </div>
 
-    <!-- Adjust hours dialog -->
-    <div v-if="adjustTarget" class="dialog-backdrop" role="dialog" aria-modal="true" aria-label="加减时长" @click.self="adjustTarget = null">
+    <!-- Adjust time dialog -->
+    <div v-if="adjustTarget" class="dialog-backdrop" role="dialog" aria-modal="true" aria-label="分配 / 收回时长" @click.self="!adjusting && (adjustTarget = null)">
       <div class="dialog">
-        <h2>加减时长：{{ adjustTarget.name }}</h2>
+        <h2>分配 / 收回时长：{{ adjustTarget.name }}</h2>
         <form class="dialog-body" novalidate @submit.prevent="submitAdjust">
           <p class="muted current-bal">当前剩余：<span class="num">{{ formatDuration(adjustTarget.balanceMs) }}</span></p>
           <div class="field">
-            <label for="adj-hours">增减小时数（正数增加，负数扣除）</label>
-            <input id="adj-hours" v-model="adjustHours" class="input num" type="number" step="0.5" min="-1000" max="1000" />
+            <label for="adj-action">操作</label>
+            <select id="adj-action" v-model="reclaim" class="input" :disabled="adjusting">
+              <option :value="false">分配时长</option>
+              <option :value="true">收回时长</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="adj-minutes">{{ reclaim ? '收回分钟数（最多收回当前余额）' : '分配分钟数' }}</label>
+            <input id="adj-minutes" v-model="adjustMinutes" class="input num" type="number" step="1" min="1" max="60000" :disabled="adjusting" />
           </div>
           <div class="field">
             <label for="adj-reason">原因（可选）</label>
@@ -284,7 +295,7 @@ onMounted(load);
           <div v-if="adjustError" class="alert" role="alert">{{ adjustError }}</div>
           <div class="dialog-foot">
             <button type="button" class="btn" :disabled="adjusting" @click="adjustTarget = null">取消</button>
-            <button type="submit" class="btn btn-primary" :disabled="adjusting">{{ adjusting ? '提交中…' : '确认调整' }}</button>
+            <button type="submit" class="btn btn-primary" :disabled="adjusting">{{ adjusting ? '提交中…' : reclaim ? '确认收回' : '确认分配' }}</button>
           </div>
         </form>
       </div>

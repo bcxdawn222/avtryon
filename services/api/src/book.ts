@@ -16,7 +16,9 @@ type Row = { account_id: number; state: string; last_beat_at: number | null };
 export function sweepStaleSessions(db: Db, now: number): void {
   db.prepare(`UPDATE session SET state = 'closed', closed_at = last_beat_at
     WHERE state = 'open' AND last_beat_at < ?`).run(now - STALE_MS);
-  db.prepare(`DELETE FROM session WHERE state = 'claimed' AND claimed_at < ?`).run(now - STALE_MS);
+  db.prepare(`UPDATE session SET state = 'closed', closed_at = claimed_at
+    WHERE state = 'claimed' AND stop_pending = 1 AND claimed_at < ?`).run(now - STALE_MS);
+  db.prepare(`DELETE FROM session WHERE state = 'claimed' AND stop_pending = 0 AND claimed_at < ?`).run(now - STALE_MS);
 }
 
 /** Charges the time since the last beat and records a `consume` ledger row; returns the balance left. Must run inside a transaction. */
@@ -73,6 +75,16 @@ export function canSpend(db: Db, accountId: number, now: number): boolean {
       AND last_beat_at >= ? AND revoked_at IS NULL), 0)`).get(accountId, now, now - STALE_MS));
 }
 
+// One session reserves the account's spendable time. Local settlement does not prove the upstream has stopped.
+export function timeReserved(db: Db, accountId: number): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM session WHERE account_id = ? AND
+    state IN ('claimed', 'open') LIMIT 1`).get(accountId)) || stopPending(db, accountId);
+}
+
+export function stopPending(db: Db, accountId: number): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM session WHERE account_id = ? AND state = 'closed' AND stop_pending = 1`).get(accountId));
+}
+
 export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
   const sweep = (now: number) => sweepStaleSessions(db, now);
 
@@ -96,13 +108,18 @@ export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
         const account = db.prepare('SELECT balance_ms, disabled_at FROM account WHERE id = ?')
           .get(ticket.accountId) as { balance_ms: number; disabled_at: number | null } | undefined;
         if (!account || account.disabled_at !== null || account.balance_ms <= 0) return false;
-        const live = db.prepare(`SELECT 1 FROM session WHERE account_id = ? AND state IN ('claimed', 'open') AND revoked_at IS NULL`)
-          .get(ticket.accountId);
-        if (live) return false;
-        return db.prepare(`INSERT INTO session (ticket_id, account_id, state, claimed_at) VALUES (?, ?, 'claimed', ?)
+        if (timeReserved(db, ticket.accountId)) return false;
+        return db.prepare(`INSERT INTO session (ticket_id, account_id, state, claimed_at, stop_pending) VALUES (?, ?, 'claimed', ?, 1)
           ON CONFLICT (ticket_id) DO NOTHING`).run(ticket.id, ticket.accountId, now).changes === 1;
       }),
-    unclaim: (ticket) => void db.prepare(`DELETE FROM session WHERE ticket_id = ? AND state = 'claimed'`).run(ticket.id),
+    unclaim: (ticket) => transaction(db, () => {
+      db.prepare(`DELETE FROM session WHERE ticket_id = ? AND state = 'claimed'`).run(ticket.id);
+      db.prepare(`UPDATE session SET stop_pending = 0 WHERE ticket_id = ? AND state = 'closed' AND started_at IS NULL`).run(ticket.id);
+    }),
+    stopped: (ticket, sessionId) => {
+      db.prepare(`UPDATE session SET stop_pending = 0 WHERE ticket_id = ? AND state = 'closed'
+        AND xmax_session_id = ?`).run(ticket.id, sessionId);
+    },
     bind: (ticket, sessionId, modelId, now) =>
       transaction(db, () => {
         const account = db.prepare('SELECT disabled_at FROM account WHERE id = ?')
@@ -118,6 +135,8 @@ export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
     owns: (ticket, sessionId, modelId) =>
       Boolean(db.prepare(`SELECT 1 FROM session WHERE ticket_id = ? AND xmax_session_id = ? AND state = 'open' AND revoked_at IS NULL
         AND (? IS NULL OR xmax_model_id = ?)`).get(ticket.id, sessionId, modelId ?? null, modelId ?? null)),
+    pending: (ticket, sessionId) => Boolean(db.prepare(`SELECT 1 FROM session WHERE ticket_id = ? AND account_id = ?
+      AND xmax_session_id = ? AND state = 'closed' AND stop_pending = 1`).get(ticket.id, ticket.accountId, sessionId)),
     revoked: (ticket, sessionId, modelId) => {
       const r = db.prepare(`SELECT s.state, s.revoked_at, a.disabled_at
         FROM session s JOIN account a ON a.id = s.account_id
@@ -126,11 +145,16 @@ export function sqliteBook(db: Db): SessionBook & { sweep(now: number): void } {
       if (!r) return false;
       return r.revoked_at !== null || (r.state === 'open' && r.disabled_at !== null);
     },
+    firstGrace: (ticket, now) => {
+      const row = db.prepare(`SELECT started_at FROM session WHERE ticket_id = ? AND state = 'open' AND charged_ms = 0`).get(ticket.id);
+      return typeof row?.started_at === 'number' ? Math.max(0, Math.ceil((now - row.started_at) / 1000)) : 0;
+    },
     heartbeat: (ticket, _sessionId, now) => ({ exhausted: transaction(db, () => chargeSession(db, ticket.id, now, '会话心跳扣费')) <= 0 }),
-    close: (ticket, _sessionId, now) =>
+    close: (ticket, sessionId, now) =>
       transaction(db, () => {
         sweep(now);
         chargeSession(db, ticket.id, now, '会话结束扣费');
+        if (sessionId) db.prepare(`UPDATE session SET xmax_session_id = ? WHERE ticket_id = ? AND xmax_session_id IS NULL`).run(sessionId, ticket.id);
         db.prepare(`UPDATE session SET state = 'closed', closed_at = ? WHERE ticket_id = ? AND state != 'closed'`).run(now, ticket.id);
       }),
   };

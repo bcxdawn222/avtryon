@@ -47,7 +47,7 @@ describe('api client', () => {
   it('web uses a same-origin session and never stores or sends a bearer, including on logout', async () => {
     const storage = memory();
     const send = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) =>
-      String(url).endsWith('/login') ? json(200, { signedIn: true }) : json(200, {}));
+      String(url).endsWith('/login') ? json(200, { signedIn: true }) : json(200, { pageSession: 'page-1' }));
     const api = createApi('/avtryon/api', send, storage);
     await api.login({ mode: 'invite', code: 'invite-code', id: 'p1', offset: 108 }, false);
     expect(api.signedIn.value).toBe(true);
@@ -59,6 +59,19 @@ describe('api client', () => {
       expect(new Headers(init?.headers).has('Authorization')).toBe(false);
     }
     expect(storage.data.size).toBe(0);
+  });
+
+  it('binds a web tab to its restored account and stops on a changed login', async () => {
+    const send = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const label = new Headers(init?.headers).get('X-Mira-Page');
+      return label === 'first' ? json(401, { code: 'SESSION_CHANGED', message: '登录已变更' }) : json(200, { pageSession: 'first' });
+    });
+    const api = createApi('/avtryon/api', send);
+    await api.restore();
+    await expect(api.ticket()).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+    expect(api.signedIn.value).toBe(false);
+    await expect(api.ticket()).rejects.toMatchObject({ status: 401 });
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('a 401 signs out; a wrong code at login does not', async () => {

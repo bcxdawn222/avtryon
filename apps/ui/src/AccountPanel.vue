@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { api, formatDuration, formatSpan, messageOf, type LedgerPage, type Order, type OrderPage, type Plan, type Usage, type UsageSession } from './tryon/api';
+import { api, formatDuration, messageOf, type LedgerPage, type Order, type OrderPage, type Plan, type Usage, type UsageSession } from './tryon/api';
 import LoginDialog from './tryon/LoginDialog.vue';
 import { me, problem as sessionProblem, signOut } from './tryon/library';
 
@@ -17,9 +17,14 @@ const buyingId = ref<number | null>(null);
 const orderBusy = ref('');
 
 const accountName = computed(() => me.value?.name ?? '已登录');
+function exactTime(ms: number): string {
+  const seconds = (ms % 60_000) / 1000;
+  if (ms < 60_000) return `${seconds} 秒`;
+  return seconds ? `${formatDuration(ms)} ${seconds} 秒` : formatDuration(ms);
+}
 const balanceText = computed(() => {
   const ms = usage.value?.balanceMs ?? me.value?.balanceMs ?? 0;
-  return ms > 0 && ms < 60_000 ? `${Math.ceil(ms / 1000)} 秒` : formatDuration(ms);
+  return exactTime(ms);
 });
 const sessions = computed(() => usage.value?.sessions ?? []);
 const ledgerItems = computed(() => ledger.value?.items ?? []);
@@ -30,7 +35,7 @@ const ORDER: Record<Order['status'], string> = { pending: '待确认', paid: '�
 const formatTime = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: false });
 const stateLabel = (state: UsageSession['state']) => (state === 'open' ? '进行中' : '已结束');
 const money = (cents: number) => `¥${(cents / 100).toFixed(2)}`;
-const deltaText = (ms: number) => `${ms > 0 ? '+' : ms < 0 ? '-' : ''}${formatDuration(Math.abs(ms))}`;
+const deltaText = (ms: number) => `${ms > 0 ? '+' : ms < 0 ? '-' : ''}${exactTime(Math.abs(ms))}`;
 
 async function load(): Promise<void> {
   if (!api.signedIn.value || loading.value) return;
@@ -199,7 +204,7 @@ watch(api.signedIn, (signedIn) => {
               <td>{{ formatTime(e.createdAt) }}</td>
               <td>{{ KIND[e.kind] ?? e.kind }}</td>
               <td :class="{ plus: e.deltaMs > 0, minus: e.deltaMs < 0 }">{{ deltaText(e.deltaMs) }}</td>
-              <td>{{ formatDuration(e.balanceAfterMs) }}</td>
+              <td>{{ exactTime(e.balanceAfterMs) }}</td>
               <td>{{ e.note || e.ref }}</td>
             </tr>
           </tbody>
@@ -208,6 +213,7 @@ watch(api.signedIn, (signedIn) => {
 
       <div class="card history">
         <h3>最近使用记录</h3>
+        <p v-if="usage?.stopPending" class="note" role="status">上一场关停待确认，暂不能开始新试穿。</p>
         <p v-if="loading && !usage" class="note">正在加载…</p>
         <p v-else-if="sessions.length === 0" class="note">还没有使用记录。</p>
         <table v-else>
@@ -215,7 +221,7 @@ watch(api.signedIn, (signedIn) => {
           <tbody>
             <tr v-for="(s, index) in sessions" :key="`${s.startedAt}-${index}`">
               <td>{{ formatTime(s.startedAt) }}</td>
-              <td>{{ formatSpan(s.chargedMs) }}</td>
+              <td>{{ exactTime(s.chargedMs) }}</td>
               <td><span class="status" :class="s.state">{{ stateLabel(s.state) }}</span></td>
             </tr>
           </tbody>

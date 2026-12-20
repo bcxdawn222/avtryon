@@ -24,7 +24,7 @@ function setup() {
   let sessions = 0;
   const fetchImpl = (async (url: string) => {
     const body = url.endsWith('/temporary-api-key')
-      ? { data: { temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } }
+      ? { success: true, code: 200, data: { status: 'active', pointsLimit: 600, remainingPoints: 600, temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } }
       : url.endsWith('/session')
         ? { success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } }
         : { success: true };

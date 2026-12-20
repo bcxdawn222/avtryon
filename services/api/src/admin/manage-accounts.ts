@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { createAccount, resetInvite } from '../accounts.ts';
-import { revokeAccountSessions, sweepStaleSessions } from '../book.ts';
+import { revokeAccountSessions, sweepStaleSessions, timeReserved } from '../book.ts';
 import { transaction, type Db } from '../db.ts';
-import { adjustAccount } from '../wallet.ts';
+import { adjustInTx } from '../wallet.ts';
 import { adminFail, type AdminContext, type AuditDetail } from './context.ts';
 import { LIMITS, type AccountRow, type CreatedAccount, type ResetInvite } from './contract.ts';
 import { sessionsForAccount } from './manage-sessions.ts';
@@ -16,11 +16,13 @@ type RawAccountRow = {
   disabled_at: number | null;
   last_used_at: number | null;
   is_live: number;
+  stop_pending: number;
 };
 
 const ACCOUNT_SELECT = `SELECT a.id, a.name, a.note, a.balance_ms, a.created_at, a.disabled_at,
   (SELECT MAX(s.started_at) FROM session s WHERE s.account_id = a.id AND s.started_at IS NOT NULL) AS last_used_at,
-  EXISTS(SELECT 1 FROM session s WHERE s.account_id = a.id AND s.state IN ('claimed', 'open') AND s.revoked_at IS NULL) AS is_live
+  EXISTS(SELECT 1 FROM session s WHERE s.account_id = a.id AND s.state IN ('claimed', 'open') AND s.revoked_at IS NULL) AS is_live,
+  EXISTS(SELECT 1 FROM session s WHERE s.account_id = a.id AND s.state = 'closed' AND s.stop_pending = 1) AS stop_pending
   FROM account a`;
 
 const toAccountRow = (r: RawAccountRow): AccountRow => ({
@@ -32,6 +34,7 @@ const toAccountRow = (r: RawAccountRow): AccountRow => ({
   lastUsedAt: r.last_used_at,
   disabled: r.disabled_at !== null,
   live: r.is_live === 1,
+  ...(r.stop_pending && { stopPending: true }),
 });
 
 export const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -85,8 +88,10 @@ export function registerAccountRoutes(app: FastifyInstance, ctx: AdminContext): 
     if (note === null) return adminFail(reply, 400, 'BAD_NOTE', `备注不能超过 ${LIMITS.note} 个字`);
 
     const balanceMs = Math.round(hours * 3_600_000);
-    const { id, inviteCode } = createAccount(ctx.db, name, balanceMs, ctx.now(), note);
-    ctx.audit(req, ctx.adminOf(req), 'account.create', String(id), { name, hours, note });
+    if (!balanceMs) return adminFail(reply, 400, 'BAD_HOURS', '初始时长过小');
+    const { id, inviteCode } = createAccount(ctx.db, name, balanceMs, ctx.now(), note, accountId => {
+      ctx.audit(req, ctx.adminOf(req), 'account.create', String(accountId), { name, hours, note, balanceMs });
+    });
     return { account: accountRowOf(ctx.db, id)!, inviteCode };
   });
 
@@ -157,7 +162,7 @@ export function registerAccountRoutes(app: FastifyInstance, ctx: AdminContext): 
     const id = parsePositiveInt((req.params as { id: string }).id);
     if (id === null) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
     const body = req.body;
-    if (!isPlainObject(body) || !Object.keys(body).every((k) => k === 'hours' || k === 'reason')) {
+    if (!isPlainObject(body) || !Object.keys(body).every((k) => k === 'hours' || k === 'reason' || k === 'expectedBalanceMs')) {
       return adminFail(reply, 400, 'BAD_REQUEST', '参数不正确');
     }
     const hours = body.hours;
@@ -168,16 +173,25 @@ export function registerAccountRoutes(app: FastifyInstance, ctx: AdminContext): 
     if (reason === null) return adminFail(reply, 400, 'BAD_REASON', `原因不能超过 ${LIMITS.note} 个字`);
 
     const deltaMs = Math.round(hours * 3_600_000);
-    const result = adjustAccount(ctx.db, id, deltaMs, { note: reason || '管理员调整', ref: 'admin', now: ctx.now() });
-    if (!result) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
-
-    ctx.audit(req, ctx.adminOf(req), 'account.adjust', String(id), {
-      hours,
-      beforeMs: result.beforeMs,
-      afterMs: result.afterMs,
-      reason: reason || null,
+    if (!deltaMs) return adminFail(reply, 400, 'BAD_HOURS', '调整时长过小');
+    const expected = body.expectedBalanceMs;
+    if (expected !== undefined && !Number.isSafeInteger(expected)) return adminFail(reply, 400, 'BAD_REQUEST', '参数不正确');
+    const result = transaction(ctx.db, () => {
+      const account = accountRowOf(ctx.db, id);
+      if (!account) return null;
+      if (expected !== undefined && expected !== account.balanceMs) return 'changed';
+      if (deltaMs < 0 && timeReserved(ctx.db, id)) return 'reserved';
+      const change = adjustInTx(ctx.db, id, deltaMs, {
+        note: reason || (deltaMs > 0 ? '分配时长' : '收回时长'), ref: 'admin', now: ctx.now(), clampZero: true,
+      });
+      if (!change) throw new Error('missing adjustment account');
+      ctx.audit(req, ctx.adminOf(req), 'account.adjust', String(id), { hours, ...change, reason: reason || null });
+      return { ...account, balanceMs: change.afterMs };
     });
-    return accountRowOf(ctx.db, id)!;
+    if (!result) return adminFail(reply, 404, 'NO_SUCH_ACCOUNT', '找不到这个账号');
+    if (result === 'changed') return adminFail(reply, 409, 'BALANCE_CHANGED', '余额已变化，请刷新后核对');
+    if (result === 'reserved') return adminFail(reply, 409, 'TIME_RESERVED', '试穿进行中或关停待确认，暂不能收回时长');
+    return result;
   });
 
   app.post('/api/admin/accounts/:id/reset-invite', guarded, async (req, reply): Promise<ResetInvite | ReturnType<typeof adminFail>> => {

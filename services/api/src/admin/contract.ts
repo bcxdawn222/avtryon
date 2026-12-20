@@ -48,12 +48,13 @@ export type AccountRow = {
   readonly lastUsedAt: number | null;
   readonly disabled: boolean;
   readonly live: boolean;
+  readonly stopPending?: boolean;
 };
 export type CreateAccountRequest = { readonly name: string; readonly hours: number; readonly note?: string };
 /** The invite code is in this response only; it is stored hashed. */
 export type CreatedAccount = { readonly account: AccountRow; readonly inviteCode: string };
 /** hours may be negative (take time away); the balance never goes below 0. */
-export type AdjustRequest = { readonly hours: number; readonly reason?: string };
+export type AdjustRequest = { readonly hours: number; readonly expectedBalanceMs?: number; readonly reason?: string };
 export type UpdateAccountRequest = { readonly name?: string; readonly note?: string; readonly disabled?: boolean };
 export type ResetInvite = { readonly inviteCode: string };
 

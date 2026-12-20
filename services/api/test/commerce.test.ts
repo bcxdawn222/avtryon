@@ -49,7 +49,7 @@ function setup(options: { balanceMs?: number; config?: Config } = {}) {
       return json({ data: { credentials: { accessKeyId: 'AKID', secretAccessKey: 'SECRET', sessionToken: 'STS' }, bucket: 'bkt-1', region: 'ap-shanghai', prefix: 'upload/admin/' } });
     }
     if (url.startsWith(`https://${COS_HOST}/`)) return new Response(null, { status: 200 });
-    if (url.endsWith('/temporary-api-key')) return json({ data: { temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } });
+    if (url.endsWith('/temporary-api-key')) return json({ success: true, code: 200, data: { status: 'active', pointsLimit: 600, remainingPoints: 600, temporaryApiKey: 'tk-temp', expireTimestamp: Math.floor(now / 1000) + 900 } });
     if (url.endsWith('/session')) return json({ success: true, data: { sessionUid: `sess-${++sessions}`, modelUid: `model-${sessions}` } });
     if (url.endsWith('/points/balance')) return json({ success: true, data: { currentBalance: '100' } });
     return json({ success: true });

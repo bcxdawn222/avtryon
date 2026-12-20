@@ -11,7 +11,7 @@ export type Account = { readonly id: number; readonly name: string; readonly bal
 export const LOGIN_TTL_MS = 30 * 86_400_000;
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
-export function createAccount(db: Db, name: string, balanceMs: number, now: number, note = ''): { id: number; inviteCode: string } {
+export function createAccount(db: Db, name: string, balanceMs: number, now: number, note = '', audit?: (id: number) => void): { id: number; inviteCode: string } {
   const inviteCode = randomBytes(9).toString('base64url');
   return transaction(db, () => {
     const row = db.prepare('INSERT INTO account (name, note, invite_hash, balance_ms, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id')
@@ -20,6 +20,7 @@ export function createAccount(db: Db, name: string, balanceMs: number, now: numb
     if (balanceMs !== 0) {
       appendLedger(db, { accountId: row.id, deltaMs: balanceMs, kind: 'adjust', ref: 'account', note: '开户初始时长', now, balanceAfterMs: balanceMs });
     }
+    audit?.(row.id);
     return { id: row.id, inviteCode };
   });
 }

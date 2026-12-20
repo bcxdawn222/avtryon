@@ -200,6 +200,8 @@ const ADDED_COLUMNS: readonly { table: string; column: string; sql: string }[] =
   { table: 'login', column: 'legacy_desktop', sql: 'ALTER TABLE login ADD COLUMN legacy_desktop INTEGER NOT NULL DEFAULT 0' },
   { table: 'login', column: 'verified', sql: 'ALTER TABLE login ADD COLUMN verified INTEGER NOT NULL DEFAULT 0' },
   { table: 'session', column: 'xmax_model_id', sql: 'ALTER TABLE session ADD COLUMN xmax_model_id TEXT' },
+  { table: 'session', column: 'upstream_credit', sql: 'ALTER TABLE session ADD COLUMN upstream_credit INTEGER' },
+  { table: 'session', column: 'stop_pending', sql: 'ALTER TABLE session ADD COLUMN stop_pending INTEGER NOT NULL DEFAULT 0' },
   { table: 'session', column: 'revoked_at', sql: 'ALTER TABLE session ADD COLUMN revoked_at INTEGER' },
   { table: 'account', column: 'note', sql: "ALTER TABLE account ADD COLUMN note TEXT NOT NULL DEFAULT ''" },
   { table: 'account', column: 'disabled_at', sql: 'ALTER TABLE account ADD COLUMN disabled_at INTEGER' },
@@ -222,6 +224,7 @@ export function initializeDb(db: Db): Db {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!columns.some((c) => c.name === column)) db.exec(sql);
   }
+  db.exec('CREATE INDEX IF NOT EXISTS session_pending ON session (account_id) WHERE stop_pending = 1');
   const images = db.prepare('PRAGMA table_info(character_image)').all() as { name: string }[];
   if (images.some((c) => c.name === 'confirmed_at')) {
     db.exec(`BEGIN;
