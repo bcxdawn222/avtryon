@@ -8,6 +8,11 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args is ["--finish-update", var parentId] && int.TryParse(parentId, out int pid))
+        {
+            UpdateHandoff.Finish(pid);
+            return;
+        }
         long started = Stopwatch.GetTimestamp();
         var options = HostOptions.Parse(args);
         using var log = new DiagLog(options.LogDir ?? DiagLog.DefaultDir);

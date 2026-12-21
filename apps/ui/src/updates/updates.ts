@@ -4,9 +4,7 @@ import { api } from '../tryon/api';
 export interface Release {
   readonly version: string;
   readonly notes: readonly string[];
-  readonly url: string;
   readonly sha256: string;
-  readonly filename: string;
 }
 
 // Accept only stable three-part tags, and never let a manifest choose a different server or file.
@@ -27,17 +25,7 @@ export function readRelease(data: unknown, current: string, base: string): Relea
       !('notes' in data) || !Array.isArray(data.notes) || !data.notes.every(line => typeof line === 'string')) {
     throw new Error('Invalid release manifest');
   }
-  return { version, filename, url: url.href, sha256: data.sha256.toLowerCase(), notes: data.notes };
-}
-
-export async function fetchArchive(release: Release, signal: AbortSignal): Promise<Blob> {
-  const response = await fetch(release.url, { credentials: 'omit', redirect: 'error', signal });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const bytes = await response.arrayBuffer();
-  const hash = await crypto.subtle.digest('SHA-256', bytes);
-  const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
-  if (release.sha256 !== hex) throw new Error('Archive checksum mismatch');
-  return new Blob([bytes], { type: 'application/zip' });
+  return { version, sha256: data.sha256.toLowerCase(), notes: data.notes };
 }
 
 export function useUpdates(isBusy: () => boolean) {

@@ -5,7 +5,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace Avtryon.Host;
 
-sealed class MainForm : Form
+sealed partial class MainForm : Form
 {
     const string BundledHost = "app.avtryon";
     // Frame slots 0-2 plus the paused card in slot 3, as in apps/ui/src/output.ts.
@@ -69,7 +69,12 @@ sealed class MainForm : Form
         }
         // Four slots sized for the largest supported frame (1920x1080 NV12); a frame only fills the active size.
         shared = env.CreateSharedBuffer(SharedSlots * FrameRing.MaxFrameBytes);
-        core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson, env.BrowserVersionString);
+        core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson, env.BrowserVersionString, e.Source);
+        core.NavigationStarting += (_, e) => e.Cancel = updating;
+        FormClosing += (_, e) =>
+        {
+            if (updating && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        };
         core.NavigationCompleted += (_, e) =>
         {
             if (e.IsSuccess) return;
@@ -98,7 +103,7 @@ sealed class MainForm : Form
         statsSince = now;
     }
 
-    void OnMessage(string json, string webview2)
+    void OnMessage(string json, string webview2, string source)
     {
         switch (HostMessage.Parse(json))
         {
@@ -112,7 +117,8 @@ sealed class MainForm : Form
                     web.CoreWebView2.PostSharedBufferToScript(shared, CoreWebView2SharedBufferAccess.ReadWrite, null);
                 Reached(Stage.PageReady);
                 log.Write(new Page(ready.UiVersion, webview2));
-                WriteStatus("ready", web.CoreWebView2.Source, ready.UiVersion, webview2, null);
+                // Do not overwrite a ring-open failure with a false ready signal to the updater.
+                if (ring is not null) WriteStatus("ready", web.CoreWebView2.Source, ready.UiVersion, webview2, null);
                 break;
             case FrameSent frame when frame.Slot is >= 0 and < (int)FrameRing.FrameSlots:
                 stats.Frame(frame.Seq, (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds - frame.At);
@@ -123,6 +129,15 @@ sealed class MainForm : Form
                 break;
             case FrameFailed:
                 stats.FrameError();
+                break;
+            case ProbeUpdate probe when !updating && TrustedUpdatePage(options.UiUrl, source, web.CoreWebView2.Source):
+                web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { t = "updateAvailable", id = probe.Id }));
+                break;
+            case InstallUpdate request when !updating:
+                if (TrustedUpdatePage(options.UiUrl, source, web.CoreWebView2.Source))
+                    _ = InstallAsync(request);
+                else
+                    ReportUpdate("failed", "请在正式桌面版中更新。");
                 break;
             case InstallAudioDriver:
                 if (!VbCableInstaller.TryStart(out string message)) Console.Error.WriteLine("vb-cable: " + message);

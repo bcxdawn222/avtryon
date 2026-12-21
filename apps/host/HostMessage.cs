@@ -20,6 +20,10 @@ abstract record HostMessage
                     root.GetProperty("at").GetDouble()),
                 "frameError" => new FrameFailed(),
                 "pausedCard" => new PausedCardSent(root.GetProperty("slot").GetInt32()),
+                "probeUpdate" when Guid.TryParseExact(root.GetProperty("id").GetString(), "D", out _) =>
+                    new ProbeUpdate(root.GetProperty("id").GetString()!),
+                "installUpdate" when root.GetProperty("version").GetString() is string version
+                    && root.GetProperty("sha256").GetString() is string digest => new InstallUpdate(version, digest),
                 "installAudioDriver" => new InstallAudioDriver(),
                 _ => null,
             };
@@ -45,3 +49,9 @@ sealed record PausedCardSent(int Slot) : HostMessage;
 
 /// <summary>The page asks the host to start the bundled VB-CABLE installer (UAC is shown by Windows).</summary>
 sealed record InstallAudioDriver : HostMessage;
+
+// A capability probe has no side effects. A late reply cannot install anything.
+sealed record ProbeUpdate(string Id) : HostMessage;
+
+// The page identifies the release the user accepted, never its source or destination.
+sealed record InstallUpdate(string Version, string Sha256) : HostMessage;

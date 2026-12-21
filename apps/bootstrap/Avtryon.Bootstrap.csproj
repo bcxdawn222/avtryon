@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Avtryon.Bootstrap</RootNamespace>
+    <ApplicationIcon>../host/avtryon.ico</ApplicationIcon>
+    <Product>幻映 Live 安装</Product>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="pack/**" />
+    <EmbeddedResource Include="$(PayloadPath)" LogicalName="app.zip" Condition="'$(PayloadPath)' != ''" />
+    <AssemblyMetadata Include="PayloadSha256" Value="$(PayloadSha256)" />
+  </ItemGroup>
+  <Target Name="RequirePayload" BeforeTargets="PrepareForBuild" Condition="!Exists('$(PayloadPath)') or '$(PayloadSha256)' == ''">
+    <Error Text="Build with scripts/release/build-bootstrap.ps1 and a verified release ZIP." />
+  </Target>
+</Project>

@@ -48,9 +48,9 @@ const live = computed(() => tryon.status.value.kind === 'on' && tryon.status.val
 const busy = computed(() => tryon.status.value.kind === 'starting' || (tryon.status.value.kind === 'on' && !tryon.status.value.fresh));
 const tryonText = computed(() => (live.value ? '实时生成中' : busy.value ? '正在连接' : tryon.status.value.kind === 'failed' ? '生成出错' : '未生成'));
 
-const { available, dialog, checking, message, check } = useUpdates(() =>
-  liveMode.value || recording.value || live.value || busy.value || ['opening', 'on'].includes(camera.status.value.kind),
-);
+const updateBlocked = () =>
+  liveMode.value || recording.value || live.value || busy.value || ['opening', 'on'].includes(camera.status.value.kind);
+const { available, dialog, checking, message, check } = useUpdates(updateBlocked);
 
 async function openUpdate(): Promise<void> {
   await check();
@@ -89,7 +89,7 @@ onMounted(() => {
         {{ liveMode ? '退出开播模式' : '开播模式' }}
       </button>
     </header>
-    <UpdateDialog v-if="dialog" :release="dialog" @dismiss="dialog = null" />
+    <UpdateDialog v-if="dialog" :release="dialog" :is-busy="updateBlocked" @dismiss="dialog = null" />
     <LibraryPanel />
     <main class="page" :class="{ studio: tab === 'preview' }">
       <!-- v-show keeps the preview mounted: the output loop and its canvas run whichever page is open. -->
