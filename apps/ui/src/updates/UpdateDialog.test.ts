@@ -14,16 +14,16 @@ const chrome = window.chrome ??= {};
 let unmount: (() => void) | undefined;
 
 async function mount(busy = ref(false)) {
-  vi.spyOn(navigator.userActivation, 'hasBeenActive', 'get').mockReturnValue(false);
   const check = vi.spyOn(api, 'updateInfo').mockResolvedValue(manifest);
   const isBusy = () => busy.value;
   const app = createApp({
     setup() {
-      const { dialog, available, message, check } = useUpdates(isBusy);
+      const { dialog, available, message, check, notice, dismiss } = useUpdates(isBusy);
       return () => [
         h('button', { id: 'check', onClick: () => check() }, available.value?.version),
         h('output', message.value),
-        dialog.value && h(UpdateDialog, { release: dialog.value, isBusy, onDismiss: () => { dialog.value = null; } }),
+        notice.value && h('button', { id: 'later', onClick: dismiss }, notice.value.version),
+        dialog.value && h(UpdateDialog, { release: dialog.value, isBusy, onDismiss: dismiss }),
       ];
     },
   });
@@ -84,16 +84,98 @@ describe('desktop update dialog', () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
-  it('blocks a busy session both at check time and at confirmation, even before Vue repaints', async () => {
+  it('announces a release discovered while active without stealing focus and prompts when idle', async () => {
+    const { postMessage } = fakeBridge();
+    const busy = ref(true);
+    const check = await mount(busy);
+    expect(modal()).toBeNull();
+    expect(root.querySelector('#later')?.textContent).toBe('0.2.4');
+    root.querySelector<HTMLButtonElement>('#check')!.focus();
+    window.dispatchEvent(new Event('online'));
+    await nextTick();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(document.activeElement?.id).toBe('check');
+    busy.value = false;
+    await vi.waitFor(() => expect(modal()?.open).toBe(true));
+    expect(root.querySelector('#later')).toBeNull();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('collapses the busy notice after 12 seconds but still prompts when idle', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const busy = ref(true);
+    await mount(busy);
+    vi.advanceTimersByTime(11_999);
+    expect(root.querySelector('#later')).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    await nextTick();
+    expect(root.querySelector('#later')).toBeNull();
+    window.dispatchEvent(new Event('online'));
+    await nextTick();
+    await nextTick();
+    expect(root.querySelector('#later')).toBeNull();
+    busy.value = false;
+    await nextTick();
+    expect(modal()?.open).toBe(true);
+  });
+
+  it('respects Later while busy and only prompts for a newer release on a background check', async () => {
+    const busy = ref(true);
+    const check = await mount(busy);
+    root.querySelector<HTMLButtonElement>('#later')!.click();
+    busy.value = false;
+    await nextTick();
+    window.dispatchEvent(new Event('online'));
+    await nextTick();
+    expect(modal()).toBeNull();
+    expect(root.querySelector('#later')).toBeNull();
+    check.mockResolvedValue({ ...manifest, version: '0.2.5', url: manifest.url.replace('0.2.4', '0.2.5') });
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(modal()?.textContent).toContain('0.2.5'));
+  });
+
+  it('defers a hidden-window reminder through another open dialog and discards a withdrawn release', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const check = await mount();
+    expect(modal()).toBeNull();
+    const other = document.createElement('dialog');
+    document.body.append(other);
+    try {
+      other.showModal();
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await nextTick();
+      expect(modal()).toBeNull();
+      other.close();
+      await vi.waitFor(() => expect(modal()?.open).toBe(true));
+      later().click();
+      await nextTick();
+      hidden.mockReturnValue(true);
+      check.mockResolvedValueOnce({ ...manifest, version: '0.2.5', url: manifest.url.replace('0.2.4', '0.2.5') });
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(root.querySelector('#check')?.textContent).toBe('0.2.5'));
+      check.mockResolvedValueOnce({ version: '0.0.0' });
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(root.querySelector('#check')?.textContent).toBe(''));
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await nextTick();
+      expect(modal()).toBeNull();
+    } finally { other.remove(); }
+  });
+
+  it('shows a manual check while busy but blocks installation even before Vue repaints', async () => {
     const { postMessage } = fakeBridge();
     const busy = ref(true);
     await mount(busy);
     expect(modal()).toBeNull();
     manual();
-    await vi.waitFor(() => expect(root.querySelector('output')?.textContent).toContain('结束使用'));
-    busy.value = false;
-    manual();
     await vi.waitFor(() => expect(modal()?.open).toBe(true));
+    expect(update().disabled).toBe(true);
+    expect(modal().textContent).toContain('摄像头');
+    busy.value = false;
+    await nextTick();
+    expect(update().disabled).toBe(false);
     busy.value = true;
     update().click();
     await nextTick();

@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { api } from '../tryon/api';
 
 export interface Release {
@@ -31,12 +31,46 @@ export function readRelease(data: unknown, current: string, base: string): Relea
 export function useUpdates(isBusy: () => boolean) {
   const available = shallowRef<Release | null>(null);
   const dialog = shallowRef<Release | null>(null);
+  const notice = shallowRef<Release | null>(null);
   const message = ref('');
   const checking = ref(false);
   let timer: number;
   let pending: Promise<unknown> | undefined;
 
-  async function check(source: 'startup' | 'background' | 'manual' = 'manual'): Promise<void> {
+  let dismissed: string | undefined;
+  let announced: string | undefined;
+  let noticeTimer: number | undefined;
+
+  function hideNotice(): void {
+    window.clearTimeout(noticeTimer);
+    notice.value = null;
+  }
+
+  function dismiss(): void {
+    dismissed = (dialog.value ?? notice.value)?.version;
+    dialog.value = null;
+    hideNotice();
+  }
+
+  function present(manual: boolean): void {
+    const release = available.value;
+    if (!release || dialog.value || (!manual && dismissed === release.version)) return;
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    // Show an in-app notice without taking focus while streaming. The full prompt waits for idle.
+    if (!manual && isBusy()) {
+      if (announced !== release.version) {
+        announced = release.version;
+        hideNotice();
+        notice.value = release;
+        noticeTimer = window.setTimeout(hideNotice, 12_000);
+      }
+      return;
+    }
+    hideNotice();
+    dialog.value = release;
+  }
+
+  async function check(source: 'background' | 'manual' = 'manual'): Promise<void> {
     if (checking.value || dialog.value) return;
     if (pending && source !== 'manual') return;
     if (source === 'manual') {
@@ -48,19 +82,16 @@ export function useUpdates(isBusy: () => boolean) {
       const data = await pending;
       if (source !== 'manual' && checking.value) return;
       const release = readRelease(data, __UI_VERSION__, __API_BASE__);
-      if (available.value?.version !== release?.version) message.value = '';
+      if (available.value?.version !== release?.version) {
+        message.value = '';
+        hideNotice();
+      }
       available.value = release;
       if (!release) {
         if (source === 'manual') message.value = '当前已是最新版本';
         return;
       }
-      // A slow startup response becomes a badge once the user starts working. Never queue a modal for later.
-      if (source === 'background' || (source === 'startup' && navigator.userActivation.hasBeenActive)) return;
-      if (isBusy() || document.hidden || document.querySelector('dialog[open]')) {
-        if (source === 'manual') message.value = `有新版本 v${release.version}，请在结束使用后再点更新`;
-        return;
-      }
-      dialog.value = release;
+      present(source === 'manual');
     } catch {
       if (source === 'manual') message.value = '暂时无法检查更新，请稍后重试';
     } finally {
@@ -70,14 +101,23 @@ export function useUpdates(isBusy: () => boolean) {
   }
 
   const poll = () => void check('background');
+  const resume = () => {
+    if (!pending) present(false);
+  };
+  watch(isBusy, resume, { flush: 'post' });
   onMounted(() => {
-    void check('startup');
+    poll();
+    document.addEventListener('visibilitychange', resume);
+    document.addEventListener('close', resume, true);
     timer = window.setInterval(poll, 60_000);
     window.addEventListener('online', poll);
   });
   onUnmounted(() => {
     window.clearInterval(timer);
+    hideNotice();
+    document.removeEventListener('visibilitychange', resume);
+    document.removeEventListener('close', resume, true);
     window.removeEventListener('online', poll);
   });
-  return { available, dialog, checking, message, check };
+  return { available, dialog, notice, dismiss, checking, message, check };
 }

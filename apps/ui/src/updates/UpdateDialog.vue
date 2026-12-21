@@ -44,7 +44,7 @@ function fail(reason: string): void {
 function onMessage({ data }: MessageEvent<unknown>): void {
   if (pending.value) {
     if (!isUpdateAvailable(data) || data.id !== probeId) return;
-    if (props.isBusy()) return fail('请先结束当前使用，再更新。');
+    if (props.isBusy()) return fail('请先停止生成和录制、关闭摄像头并退出开播模式，再更新。');
     if (bridge !== window.chrome?.webview) return fail('桌面更新服务已断开，请重试。');
     clearProbe();
     stage.value = 'downloading';
@@ -112,7 +112,7 @@ onBeforeUnmount(() => {
     </ul>
     <p v-else>幻映 Live 已发布新版本。</p>
     <p v-if="pending || locked" role="status">{{ message || labels[stage] }}</p>
-    <p v-else-if="isBusy()" role="alert">请先结束当前使用，再更新。</p>
+    <p v-else-if="isBusy()" role="alert">请先停止生成和录制、关闭摄像头并退出开播模式，再更新。</p>
     <p v-else-if="stage === 'failed'" role="alert">{{ message || '更新失败，请重试。' }}</p>
     <p v-else>更新时会自动退出并重新打开幻映 Live。</p>
     <footer>
