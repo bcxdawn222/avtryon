@@ -135,7 +135,10 @@ class Reader {
     const uint64_t latest = Load<uint64_t>(base_, kOffLatest);
     const uint32_t slotPlusOne = static_cast<uint32_t>(latest);
     const uint32_t seq = static_cast<uint32_t>(latest >> 32);
-    if (slotPlusOne != 0 && slotPlusOne <= kFrameSlots && (!have_ || Newer(seq, seq_))) {
+    // A desktop restart or page reload resets seq while the capture client can stay connected.
+    // Only a strictly newer machine-clock timestamp can override the sequence ordering.
+    if (slotPlusOne != 0 && slotPlusOne <= kFrameSlots &&
+        (!have_ || Newer(seq, seq_) || Load<uint64_t>(base_ + SlotOffset(slotPlusOne - 1), kOffTimestampUs) > timestampUs_)) {
       uint64_t ts = 0;
       uint32_t copied = 0;
       if (!Copy(slotPlusOne - 1, &copied, &ts)) return Read::Conflict;

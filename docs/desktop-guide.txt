@@ -5,7 +5,7 @@ Windows 11 x64，已安装 .NET 10 桌面运行时（x64）和 Microsoft Edge We
 请只使用官方提供的完整压缩包。首次安装时，请核对发布方提供的版本号和 SHA-256 校验值。
 
 首次安装
-1. 将压缩包全部解压到新的英文路径，例如 C:\MiraLive\v0.2.1。不要直接在压缩包中运行。
+1. 将压缩包全部解压到新的英文路径，例如 C:\MiraLive\v0.2.2。不要直接在压缩包中运行。
 2. 双击解压目录中的 register-camera.cmd。确认来源后允许管理员授权，等待显示 avtryon Camera is ready.
 3. 打开解压目录中的 app\avtryon.exe，按界面提示登录。直播或通话软件中选择 avtryon Camera。
 

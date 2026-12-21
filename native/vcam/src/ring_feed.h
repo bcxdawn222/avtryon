@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "frame_ring.h"
+#include "capture_format.h"
 
 class RingFeed {
  public:
@@ -56,16 +56,13 @@ class RingFeed {
     return due;
   }
 
-  /** NV12 bytes (width x height, the stream's active size) to show now. Black at that size when the ring is missing,
-   * invalid, or writes another size: the bytes would be a valid frame of the wrong shape. */
-  const uint8_t* Frame(uint32_t width, uint32_t height) {
+  /** Adapt only at the stream boundary. Invalid or unavailable rings never reuse a previous picture. */
+  const uint8_t* Frame(uint32_t width, uint32_t height, bool yuy2) {
     const uint64_t nowUs = QpcMicroseconds();
     if (!reader_ && nowUs >= nextOpenUs_) Open(nowUs);
-    if (reader_ && reader_->Sync()) {
-      reader_->Next(nowUs);
-      if (reader_->width() == width && reader_->height() == height) return reader_->frame().data();
-    }
-    return BlackFor(width, height);
+    if (!reader_ || !reader_->Sync()) return adapter_.Frame(nullptr, {}, {width, height}, yuy2);
+    reader_->Next(nowUs);
+    return adapter_.Frame(reader_->frame().data(), {reader_->width(), reader_->height()}, {width, height}, yuy2);
   }
 
   /** The size the host writes now (1280x720 until a ring is there), so the stream can offer it first. */
@@ -93,15 +90,6 @@ class RingFeed {
   }
 
  private:
-  const uint8_t* BlackFor(uint32_t width, uint32_t height) {
-    if (blackWidth_ != width || blackHeight_ != height) {
-      avtryon::ring::Reader::Black(black_, width, height);
-      blackWidth_ = width;
-      blackHeight_ = height;
-    }
-    return black_.data();
-  }
-
   void Open(uint64_t nowUs) {
     nextOpenUs_ = nowUs + 1000000;
     Close();
@@ -125,9 +113,7 @@ class RingFeed {
     file_ = INVALID_HANDLE_VALUE;
   }
 
-  std::vector<uint8_t> black_;
-  uint32_t blackWidth_ = 0;
-  uint32_t blackHeight_ = 0;
+  avtryon::capture::Adapter adapter_;
   HANDLE timer_ = nullptr;
   HANDLE file_ = INVALID_HANDLE_VALUE;
   HANDLE mapping_ = nullptr;

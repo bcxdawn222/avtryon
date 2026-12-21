@@ -310,6 +310,24 @@ static void FrameFromEarlierRunIsNeverLive() {
   CHECK(Uniform(reader.frame(), 200));
 }
 
+static void ConnectedReaderFollowsRestartedSequence() {
+  Ring r;
+  Writer first(r.base(), 42);
+  Reader reader(r.base());
+  first.Write(10000, T0, Filled(60).data());
+  CHECK(reader.Next(T0) == Read::Fresh);
+  Writer next(r.base(), 43);
+  next.Write(1, T0 + 1000, Filled(80).data());
+  CHECK(reader.Next(T0 + 1000) == Read::Fresh);
+  CHECK(Uniform(reader.frame(), 80));
+  next.Write(1, T0 + 2000, Filled(90).data());
+  CHECK(reader.Next(T0 + 2000) == Read::Fresh);
+  CHECK(Uniform(reader.frame(), 90));
+  CHECK(reader.Next(T0 + 3000) == Read::Repeat);
+  CHECK(reader.Next(T0 + 3000 + kStaleUs) == Read::Paused);
+  CHECK(IsBlack(reader.frame()));
+}
+
 static void RestartedWriterSkipsTheLatestSlot() {
   Ring r;
   {
@@ -425,6 +443,7 @@ int main() {
   SeqWrapsAround();
   ConflictKeepsLastFrameAt1080p();
   FrameFromEarlierRunIsNeverLive();
+  ConnectedReaderFollowsRestartedSequence();
   RestartedWriterSkipsTheLatestSlot();
   RestartedWriterWithAnotherSizeDropsOldFrames();
   HeaderMustMatchTheActiveSizeAndVersion();

@@ -35,6 +35,10 @@ add_executable(frame_ring_test tests/frame_ring_test.cpp)
 target_include_directories(frame_ring_test PRIVATE include)
 add_test(NAME frame_ring COMMAND frame_ring_test)
 
+add_executable(capture_format_test tests/capture_format_test.cpp)
+target_include_directories(capture_format_test PRIVATE include src)
+add_test(NAME capture_format COMMAND capture_format_test)
+
 # Read-only probe of the real ring file (verify step): out/vcam/Release/ring_probe.exe --seconds 5
 add_executable(ring_probe tools/ring_probe.cpp)
 target_include_directories(ring_probe PRIVATE include)

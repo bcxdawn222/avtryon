@@ -1,5 +1,5 @@
 // Based on VCamSample MediaStream.cpp (MIT).
-// avtryon changes: NV12 at 30 fps in every supported size (the ring's current active size offered first), frames from
+// avtryon changes: NV12 and YUY2 at 30 fps (the ring's current active size offered first), frames from
 // the frame ring through RingFeed (paced, never generated here), CPU sample buffers, and SetStreamState compares the
 // state instead of assigning it.
 #include "pch.h"
@@ -25,12 +25,12 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 
 	RETURN_IF_FAILED(MFCreateEventQueue(&_queue));
 
-	// Every supported NV12 size, never converted or scaled here. The size the host writes now goes first, so an app
-	// left on its default gets the current output; a stream on another size gets black (RingFeed::Frame).
-	auto make = [](uint32_t width, uint32_t height, wil::com_ptr_nothrow<IMFMediaType>& type) -> HRESULT {
+	// Prefer the active NV12 type. A call client may select another size or packed YUY2.
+	auto make = [](uint32_t width, uint32_t height, bool yuy2, wil::com_ptr_nothrow<IMFMediaType>& type) -> HRESULT {
+		const auto bytes = avtryon::capture::Bytes(width, height, yuy2);
 		RETURN_IF_FAILED(MFCreateMediaType(&type));
 		type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-		type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+		RETURN_IF_FAILED(type->SetGUID(MF_MT_SUBTYPE, yuy2 ? MFVideoFormat_YUY2 : MFVideoFormat_NV12));
 		RETURN_IF_FAILED(type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709));
 		RETURN_IF_FAILED(type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
 		RETURN_IF_FAILED(type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709));
@@ -38,9 +38,11 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 		type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
 		type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
 		MFSetAttributeSize(type.get(), MF_MT_FRAME_SIZE, width, height);
-		type->SetUINT32(MF_MT_DEFAULT_STRIDE, width);
+		RETURN_IF_FAILED(type->SetUINT32(MF_MT_DEFAULT_STRIDE, yuy2 ? 2 * width : width));
+		RETURN_IF_FAILED(type->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE));
+		RETURN_IF_FAILED(type->SetUINT32(MF_MT_SAMPLE_SIZE, bytes));
 		MFSetAttributeRatio(type.get(), MF_MT_FRAME_RATE, 30, 1);
-		type->SetUINT32(MF_MT_AVG_BITRATE, FrameBytesOf(width, height) * 8 * 30);
+		type->SetUINT32(MF_MT_AVG_BITRATE, bytes * 8 * 30);
 		MFSetAttributeRatio(type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
 		return S_OK;
 	};
@@ -49,11 +51,13 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 	order.push_back(active);
 	for (const Size& size : kSupportedSizes)
 		if (size.width != active.width || size.height != active.height) order.push_back(size);
-	std::vector<wil::com_ptr_nothrow<IMFMediaType>> mediaTypes(order.size());
-	std::vector<IMFMediaType*> types(order.size());
-	for (size_t i = 0; i < order.size(); ++i)
+	for (const Size& size : avtryon::capture::kCallSizes) order.push_back(size);
+	std::vector<wil::com_ptr_nothrow<IMFMediaType>> mediaTypes(order.size() * 2);
+	std::vector<IMFMediaType*> types(mediaTypes.size());
+	for (size_t i = 0; i < types.size(); ++i)
 	{
-		RETURN_IF_FAILED(make(order[i].width, order[i].height, mediaTypes[i]));
+		const auto size = order[i % order.size()];
+		RETURN_IF_FAILED(make(size.width, size.height, i >= order.size(), mediaTypes[i]));
 		types[i] = mediaTypes[i].get();
 	}
 	RETURN_IF_FAILED_MSG(MFCreateStreamDescriptor(_index, static_cast<DWORD>(types.size()), types.data(), &_descriptor), "MFCreateStreamDescriptor failed");
@@ -71,13 +75,21 @@ HRESULT MediaStream::Start(IMFMediaType* type)
 {
 	RETURN_HR_IF(MF_E_SHUTDOWN, !_queue || !_allocator);
 
-	if (type)
+	wil::com_ptr_nothrow<IMFMediaType> current;
+	if (!type)
+	{
+		wil::com_ptr_nothrow<IMFMediaTypeHandler> handler;
+		RETURN_IF_FAILED(_descriptor->GetMediaTypeHandler(&handler));
+		RETURN_IF_FAILED(handler->GetCurrentMediaType(&current));
+		type = current.get();
+	}
 	{
 		RETURN_IF_FAILED(type->GetGUID(MF_MT_SUBTYPE, &_format));
 		WINTRACE(L"MediaStream::Start format: %s", GUID_ToStringW(_format).c_str());
 		UINT32 width = 0, height = 0;
-		RETURN_HR_IF(MF_E_INVALIDTYPE, _format != MFVideoFormat_NV12 || FAILED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height)) ||
-			!SizeOk(width, height));
+		RETURN_HR_IF(MF_E_INVALIDTYPE, (_format != MFVideoFormat_NV12 && _format != MFVideoFormat_YUY2) ||
+			FAILED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height)) ||
+			!avtryon::capture::Supports(width, height));
 		_width = width;
 		_height = height;
 	}
@@ -196,32 +208,20 @@ STDMETHODIMP MediaStream::GetStreamDescriptor(IMFStreamDescriptor** ppStreamDesc
 	return S_OK;
 }
 
-// Copy one NV12 frame into the sample's buffer, row by row when the buffer pitch is wider than the frame.
-static HRESULT CopyNv12(IMFSample* sample, const uint8_t* nv12, uint32_t width, uint32_t height)
+// Media Foundation handles the destination pitch for both planar and packed samples.
+static HRESULT CopyFrame(IMFSample* sample, const uint8_t* bytes, uint32_t frameBytes)
 {
-	const uint32_t frameBytes = width * height * 3 / 2;
 	wil::com_ptr_nothrow<IMFMediaBuffer> buffer;
 	RETURN_IF_FAILED(sample->GetBufferByIndex(0, &buffer));
-	if (auto buffer2d = buffer.try_query<IMF2DBuffer2>())
+	if (auto buffer2d = buffer.try_query<IMF2DBuffer>())
 	{
-		BYTE* scan0 = nullptr;
-		BYTE* start = nullptr;
-		LONG pitch = 0;
-		DWORD length = 0;
-		RETURN_IF_FAILED(buffer2d->Lock2DSize(MF2DBuffer_LockFlags_Write, &scan0, &pitch, &start, &length));
-		const uint32_t rows = height * 3 / 2;
-		if (pitch == static_cast<LONG>(width))
-			std::memcpy(scan0, nv12, frameBytes);
-		else
-			for (uint32_t row = 0; row < rows; row++)
-				std::memcpy(scan0 + static_cast<ptrdiff_t>(row) * pitch, nv12 + static_cast<size_t>(row) * width, width);
-		RETURN_IF_FAILED(buffer2d->Unlock2D());
+		RETURN_IF_FAILED(buffer2d->ContiguousCopyFrom(bytes, frameBytes));
 		return buffer->SetCurrentLength(frameBytes);
 	}
 	BYTE* data = nullptr;
 	DWORD capacity = 0;
 	RETURN_IF_FAILED(buffer->Lock(&data, &capacity, nullptr));
-	if (capacity >= frameBytes) std::memcpy(data, nv12, frameBytes);
+	if (capacity >= frameBytes) std::memcpy(data, bytes, frameBytes);
 	RETURN_IF_FAILED(buffer->Unlock());
 	RETURN_HR_IF(E_UNEXPECTED, capacity < frameBytes);
 	return buffer->SetCurrentLength(frameBytes);
@@ -243,7 +243,9 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
 	RETURN_IF_FAILED(_allocator->AllocateSample(&sample));
 	RETURN_IF_FAILED(sample->SetSampleTime(time));
 	RETURN_IF_FAILED(sample->SetSampleDuration(RingFeed::kFrame100ns));
-	RETURN_IF_FAILED(CopyNv12(sample.get(), _feed.Frame(_width, _height), _width, _height));
+	const bool yuy2 = _format == MFVideoFormat_YUY2;
+	RETURN_IF_FAILED(CopyFrame(sample.get(), _feed.Frame(_width, _height, yuy2),
+		avtryon::capture::Bytes(_width, _height, yuy2)));
 	if (pToken)
 	{
 		RETURN_IF_FAILED(sample->SetUnknown(MFSampleExtension_Token, pToken));
