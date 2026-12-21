@@ -6,14 +6,20 @@ import type { CatalogCharacter, GarmentKind } from './api';
 const PRESERVE = '，保持人物身份、脸部轮廓、表情、发型、体型、姿态和背景不变，不美颜、不瘦身';
 const BACK_VIEW = '，人物转身时对衣服背面根据参考图进行合理补全，保持同款颜色、材质、版型和衣长一致，前后连续自然，不新增图案、logo、装饰或无依据的结构';
 
-/** Become the person in a picture, as shanshang's character mode (apps/server/src/consumer/orders.ts). */
-export const CHARACTER_PROMPT = '视频中角色替换成参考图中角色';
+const DEFAULT_CHARACTER = '视频中角色替换成参考图中角色';
+export const CHARACTER_PROMPT = __API_BASE__ === '/avtryon/api' ? DEFAULT_CHARACTER
+  : '视频中人物替换成参考图中角色。只取参考图中角色的外观，不采用参考图的表情、姿势和场景。'
+    + '逐帧跟随原视频人物的说话口型、嘴唇开合、表情和身体动作。保留原视频的真实背景、椅子和其他物体，人物移动时保持原有遮挡关系，露出的部分连续自然。';
 
-// Catalog outfits travel on picture-bound tickets, just like roles. Only rewrite known clothing
-// instructions: hats, glasses, character swaps and custom catalog prompts have different intent.
+// The API omits the default role category. Other picture-bound presets can intentionally replace the scene.
 export function catalogPrompt(c: CatalogCharacter): string {
-  if (__API_BASE__ === '/avtryon/api' || c.category !== 'outfit') return c.prompt;
-  switch (c.prompt.trim()) {
+  if (__API_BASE__ === '/avtryon/api') return c.prompt;
+  const prompt = c.prompt.trim();
+  const role = !c.category || c.category === 'role' || c.category === 'role_male';
+  if (role && (!prompt || prompt === DEFAULT_CHARACTER || prompt === '视频中人物替换成参考图中角色')) return CHARACTER_PROMPT;
+  if (!c.prompt) return DEFAULT_CHARACTER;
+  if (c.category !== 'outfit') return c.prompt;
+  switch (prompt) {
     case '视频中人物衣服替换成参考图中衣服': return promptFor(c.name, 'dress');
     case '将参考图的上衣穿到视频人物身上，其他保持不变': return promptFor(c.name, 'top');
     case '将参考图的下装穿到视频人物身上，其他保持不变': return promptFor(c.name, 'bottom');

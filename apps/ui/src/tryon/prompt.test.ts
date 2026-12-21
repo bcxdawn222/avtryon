@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { characterLook, garmentLook, promptOf } from './look';
-import { officialLook } from './library';
+import { mineLook, officialLook } from './library';
 import { CHARACTER_PROMPT, promptFor } from './prompt';
 
 describe('promptFor and look promptOf', () => {
-  const preset = (prompt: string, category = 'outfit') => officialLook({
-    id: 'c3', name: '测试', category, prompt, url: 'https://cdn.example/pink.jpg', width: 100, height: 100, bytes: 1, sort: 1,
-  });
+  const picture = { id: 'c3', name: '测试', url: 'https://cdn.example/pink.jpg', width: 100, height: 100, bytes: 1, sort: 1 };
+  const preset = (prompt: string, category = 'outfit') => officialLook({ ...picture, category, prompt });
   it('keeps the picture-bound ticket and constrains the garment through occlusions', () => {
     const outfit = preset('视频中人物衣服替换成参考图中衣服');
     expect(outfit).toMatchObject({ kind: 'character', characterId: 'c3', url: 'https://cdn.example/pink.jpg' });
@@ -25,9 +24,28 @@ describe('promptFor and look promptOf', () => {
     for (const text of ['将参考图棒球帽应用到视频角色身上', '将参考图眼镜应用到视频角色身上', '保留自定义指令']) {
       expect(promptOf(preset(text))).toBe(text);
     }
-    const role = '视频中人物替换成参考图中角色';
-    expect(promptOf(preset(role, 'role'))).toBe(role);
     expect(promptOf(preset('视频中人物衣服替换成参考图中衣服', 'style'))).toBe('视频中人物衣服替换成参考图中衣服');
+  });
+
+  it('takes only the role appearance from the picture, including default-category and uploaded roles', () => {
+    const role = '视频中人物替换成参考图中角色';
+    const photo = mineLook({ id: 3, url: 'https://cos.test/c3.png', createdAt: 0 });
+    const defaultRole = officialLook({ ...picture, prompt: role });
+    expect(defaultRole).toMatchObject({ characterId: 'c3', url: picture.url });
+    expect(photo).toMatchObject({ characterId: 3, url: 'https://cos.test/c3.png' });
+    for (const look of [photo, defaultRole, preset(role, 'role'), preset(role, 'role_male'),
+      preset('', 'role'), preset('视频中角色替换成参考图中角色', 'role')]) {
+      const prompt = promptOf(look);
+      for (const word of ['只取参考图中角色的外观', '原视频', '说话口型', '表情', '动作', '背景', '椅子', '遮挡']) expect(prompt).toContain(word);
+    }
+  });
+
+  it('preserves deliberate scene changes, custom instructions and non-role defaults', () => {
+    const style = '参考图角色重现视频动作，角色全部外观细节保留，保留并使用参考图的背景。';
+    const custom = '视频中人物替换成参考图中角色，背景换成海边';
+    expect(promptOf(preset(style, 'style'))).toBe(style);
+    expect(promptOf(preset(custom, 'role'))).toBe(custom);
+    expect(promptOf(preset('', 'general'))).toBe('视频中角色替换成参考图中角色');
   });
 
   it('uses explicit kind over name guessing', () => {
