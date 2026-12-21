@@ -1,6 +1,6 @@
 import type { RealtimeExternalFrameSink, RealtimeExternalVideoSource, RealtimeVideoFormat } from '@xmaxai/web-sdk';
 import { ORIENTATION, cropFor } from '../orientation';
-import { uploadSize, type Size } from './format';
+import { createUploadPacer, uploadSize, type Size } from './format';
 
 // Hands the frames the page already shows to the SDK, instead of the camera track: given the track, the RTC layer
 // would reset its capture settings under our own preview (after shanshang apps/device/src/views/cameraFrameSource.ts).
@@ -39,6 +39,7 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
   let callback: number | undefined;
   let reader: ReadableStreamDefaultReader<VideoFrame> | undefined;
   let lastSent = -Infinity;
+  let desktopDue: ((now: number) => boolean) | undefined;
   let timestamp = 0;
   let errors = 0;
   let errorLimit = MAX_CONSECUTIVE_ERRORS;
@@ -78,7 +79,7 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
   function push(now: number, input: HTMLVideoElement | VideoFrame): void {
     const target = sink;
     if (!target?.isRequestingFrames) return;
-    if (now - lastSent >= 1000 / videoFormat.fps - 1) {
+    if (desktopDue ? desktopDue(now) : now - lastSent >= 1000 / videoFormat.fps - 1) {
       let frame: VideoFrame | undefined;
       try {
         timestamp = Math.max(timestamp + 1, Math.round(now * 1000));
@@ -134,6 +135,7 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
       if (sink) throw new Error('frame source already started');
       sink = target;
       lastSent = -Infinity;
+      if (__API_BASE__ !== '/avtryon/api') desktopDue = createUploadPacer(videoFormat.fps);
       errors = 0;
       errorLimit = limit;
       const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined;

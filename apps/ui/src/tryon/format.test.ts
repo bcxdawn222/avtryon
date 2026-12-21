@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { uploadSize } from './format';
+import { createUploadPacer, UPLOAD_FPS, uploadSize } from './format';
 import { cameraUploadSize, createFrameSource } from './frame-source';
 import { RealtimeVideoFormat } from '@xmaxai/web-sdk';
 
@@ -11,6 +11,24 @@ const X21 = [
   { width: 1152, height: 1536 },
   { width: 1536, height: 1152 },
 ];
+
+describe('camera upload cadence', () => {
+  it('keeps 30 fps desktop input even with jitter, without duplicating a slow source', () => {
+    expect(UPLOAD_FPS).toBe(30);
+    for (const fps of [16, 24, 30, 60]) {
+      const due = createUploadPacer(UPLOAD_FPS);
+      const times = Array.from({ length: fps * 10 }, (_, i) => i * 1000 / fps + (i % 2) * 4);
+      expect(times.filter(due)).toHaveLength(Math.min(fps, 30) * 10);
+    }
+  });
+
+  it('samples 24 out of 30 frames without falling to 15 and never catches up in a burst', () => {
+    const due = createUploadPacer(24);
+    const times = Array.from({ length: 300 }, (_, i) => i * 1000 / 30);
+    expect(times.filter(due)).toHaveLength(240);
+    expect([15000, 15001, 15002, 15040].filter(due)).toEqual([15000, 15040]);
+  });
+});
 
 describe('upload size', () => {
   it('submits a physically downscaled frame, not a 1080p buffer with a smaller display size', async () => {

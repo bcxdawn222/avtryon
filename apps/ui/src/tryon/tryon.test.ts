@@ -383,6 +383,25 @@ describe('try-on', () => {
     expect(links[1]!.link.closed).toBe(1);
   });
 
+  it('shows the ticket model only for this run and keeps automatic stop distinct from manual stop', async () => {
+    const { tryon, frameAt, links, cameraStatus } = setup({ ticket: async () => ({ ticket: 'test', model: 'test-model', expiresAt: 0 }) });
+    await tryon.start(COAT);
+    frameAt(10);
+    expect(tryon.model.value).toBe('test-model');
+    expect(links[0]!.options.model).toBe(tryon.model.value);
+    tryon.stop('automatic');
+    tryon.stop('automatic');
+    expect(tryon.status.value).toEqual({ kind: 'off', paused: true });
+    expect(links[0]!.link.closed).toBe(1);
+    expect(tryon.model.value).toBe('');
+    cameraStatus.value = { kind: 'off' };
+    expect(tryon.status.value).toEqual({ kind: 'off' });
+    cameraStatus.value = cameraOn;
+    await tryon.start(DRESS);
+    tryon.stop();
+    expect(tryon.status.value).toEqual({ kind: 'off' });
+  });
+
   it('the session failing on its own ends in failed with the reason', async () => {
     const { tryon, links, frameAt } = setup();
     await tryon.start(COAT);

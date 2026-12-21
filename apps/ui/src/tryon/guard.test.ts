@@ -111,7 +111,7 @@ describe('guard', () => {
     const atStop = stepBalanceGuard(state, 600_000 + REMIND_2M_MS + 10_000 - LOW_BALANCE_STOP_MS);
     expect(atStop.decision.shouldStop).toBe(true);
     expect(atStop.decision.stopMessage).toBe(LOW_BALANCE_STOPPED_MESSAGE);
-    expect(atStop.decision.stopMessage).toBe('时长快用完了，已停止实时生成，切回原画');
+    expect(atStop.decision.stopMessage).toBe('时长快用完了，已停止实时生成，显示暂停卡');
   });
 
   it('shows the 2-minute reminder directly when starting below 2 minutes and ignores unknown balance', () => {

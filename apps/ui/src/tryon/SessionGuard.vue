@@ -88,7 +88,7 @@ function tick(): void {
       idleWarning.value = null;
       balanceReminder.value = null;
       stopNotice.value = idleRes.decision.prompt;
-      tryon.stop();
+      tryon.stop('automatic');
       void refresh();
       return;
     }
@@ -101,7 +101,7 @@ function tick(): void {
     idleWarning.value = null;
     balanceReminder.value = null;
     stopNotice.value = balRes.decision.stopMessage;
-    tryon.stop();
+    tryon.stop('automatic');
     void refresh();
     return;
   }

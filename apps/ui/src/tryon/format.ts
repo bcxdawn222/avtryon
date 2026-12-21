@@ -1,10 +1,22 @@
 // What is sent to Xmax: the camera picture scaled into the supported format closest to its shape, never upscaled.
-// Frame rate and bitrate as shanshang's try-on (24 fps, 3000 kbps), which is tuned on the same model.
+// Desktop targets the 30 fps camera cadence. Keep the mobile upload budget unchanged.
 
 export type Size = { readonly width: number; readonly height: number };
 
-export const UPLOAD_FPS = 24;
+export const UPLOAD_FPS = __API_BASE__ === '/avtryon/api' ? 24 : 30;
 export const UPLOAD_KBPS = 3000;
+
+// Keep the target cadence instead of rounding every interval up to a whole camera frame.
+// Tolerate a little capture jitter; after a stall accept one current frame, never a burst.
+export function createUploadPacer(fps: number) {
+  const interval = 1000 / fps;
+  let nextDue = -Infinity;
+  return (now: number) => {
+    if (now < nextDue - interval / 5) return false;
+    nextDue = (now - nextDue >= interval ? now : nextDue) + interval;
+    return true;
+  };
+}
 
 const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
 

@@ -11,7 +11,7 @@ export const STATIC_COMPARE_WINDOW_MS = 10_000;
 export const IDLE_TRIGGER_MS = 180_000;
 export const IDLE_COUNTDOWN_MS = 60_000;
 
-export const IDLE_STOPPED_MESSAGE = '摄像头前长时间没人，已自动停止实时生成，切回原画';
+export const IDLE_STOPPED_MESSAGE = '摄像头前长时间没人，已自动停止实时生成' + (__API_BASE__ === '/avtryon/api' ? '，切回原画' : '，显示暂停卡');
 
 export type IdleReason = 'dark' | 'static';
 export type IdlePhase = 'active' | 'warning' | 'stopped';

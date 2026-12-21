@@ -12,7 +12,7 @@ import { createStatsCollector, EMPTY_STATS, sameStats, STATS_REFRESH_MS, type Tr
 // frames still arrive (freshness.ts). A look is a garment or a character picture (look.ts).
 
 export type TryonStatus =
-  | { readonly kind: 'off' }
+  | { readonly kind: 'off'; readonly paused?: boolean }
   | { readonly kind: 'starting'; readonly look: Look }
   | { readonly kind: 'on'; readonly look: Look; readonly fresh: boolean }
   | { readonly kind: 'failed'; readonly message: string };
@@ -20,6 +20,7 @@ export type TryonStatus =
 export type StartPhase = 'previous' | 'ticket' | 'prepare' | 'connect' | 'generate' | 'play';
 
 export interface Tryon {
+  readonly model: ComputedRef<string>;
   readonly phase: ComputedRef<StartPhase>;
   readonly status: ComputedRef<TryonStatus>;
   readonly stats: ComputedRef<TryonStats>;
@@ -30,7 +31,7 @@ export interface Tryon {
   start(look: Look): Promise<void>;
   /** In the same session when the ticket allows it (sameTicket); otherwise a new session for the same look. */
   change(look: Look): Promise<void>;
-  stop(): void;
+  stop(reason?: 'automatic'): void;
 }
 
 export type TryonDeps = {
@@ -70,6 +71,7 @@ function interval(ms: number, fn: () => void): () => void {
 
 export function createTryon(deps: TryonDeps): Tryon {
   const { api, camera, cameraVideo, openLink, now = () => performance.now(), watchFrames = videoFrames, every = interval } = deps;
+  const model = ref('');
   const phase = ref<StartPhase>('ticket');
   const status = shallowRef<TryonStatus>({ kind: 'off' });
   const stats = shallowRef<TryonStats>(EMPTY_STATS);
@@ -96,6 +98,7 @@ export function createTryon(deps: TryonDeps): Tryon {
 
   function release(): void {
     attempt += 1;
+    model.value = '';
     lastStatsAt = -Infinity;
     collector.reset();
     if (stats.value !== EMPTY_STATS) stats.value = EMPTY_STATS;
@@ -106,10 +109,10 @@ export function createTryon(deps: TryonDeps): Tryon {
     link = null;
   }
 
-  function stop(): void {
-    if (status.value.kind === 'off') return;
+  function stop(reason?: 'automatic'): void {
+    if (status.value.kind === 'off' && (!status.value.paused || reason === 'automatic')) return;
     release();
-    status.value = { kind: 'off' };
+    status.value = reason === 'automatic' && __API_BASE__ !== '/avtryon/api' ? { kind: 'off', paused: true } : { kind: 'off' };
   }
 
   function fail(message: string): void {
@@ -205,6 +208,7 @@ export function createTryon(deps: TryonDeps): Tryon {
       phase.value = 'ticket';
       const issued = typeof source === 'string' ? await requestTicket(look) : source;
       if (!current()) return;
+      model.value = issued.model;
       phase.value = 'prepare';
       const preparation = new AbortController();
       unwatch.push(() => preparation.abort());
@@ -285,7 +289,11 @@ export function createTryon(deps: TryonDeps): Tryon {
     if (s.kind !== 'on') stop();
   }, { flush: 'sync' });
 
-  return { phase: computed(() => phase.value), status: computed(() => status.value), stats: computed(() => stats.value), resultVideo, get closing() { return closing; }, start, change, stop };
+  return {
+    model: computed(() => model.value), phase: computed(() => phase.value),
+    status: computed(() => status.value), stats: computed(() => stats.value),
+    resultVideo, get closing() { return closing; }, start, change, stop,
+  };
 }
 
 const ORIGINAL_ON_DROP = 'avtryon.showOriginalOnDrop';

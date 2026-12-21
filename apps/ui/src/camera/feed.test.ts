@@ -61,10 +61,22 @@ describe('output feed', () => {
     expect(last()).toEqual({ kind: 'camera', picture: video });
   });
 
-  it('try-on off or failed shows the camera; camera off beats any try-on state', () => {
-    const { cameraStatus, tryonStatus, last } = setup();
+  it('keeps the camera out after an automatic stop, even when network fallback is on', () => {
+    const { cameraStatus, tryonStatus, showOriginalOnDrop, last } = setup();
+    cameraStatus.value = on;
+    showOriginalOnDrop.value = true;
+    tryonStatus.value = { kind: 'off', paused: true };
+    expect(what(last())).toBe('paused');
+    tryonStatus.value = { kind: 'off' };
+    expect(what(last())).toBe('camera');
+  });
+
+  it('a failed generation stays paused unless original output was explicitly enabled', () => {
+    const { cameraStatus, tryonStatus, showOriginalOnDrop, last } = setup();
     cameraStatus.value = on;
     tryonStatus.value = { kind: 'failed', message: 'x' };
+    expect(what(last())).toBe('paused');
+    showOriginalOnDrop.value = true;
     expect(what(last())).toBe('camera');
     tryonStatus.value = { kind: 'on', look, fresh: true };
     cameraStatus.value = { kind: 'off' };

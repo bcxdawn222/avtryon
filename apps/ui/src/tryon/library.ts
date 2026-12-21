@@ -1,13 +1,14 @@
 import { ref, shallowRef, watch } from 'vue';
 import { api as appApi, messageOf, type Api, type CatalogCharacter, type Character, type Garment, type GarmentKind, type LoginRequest, type Me } from './api';
 import { characterLook, garmentLook, type Look } from './look';
+import { catalogPrompt } from './prompt';
 import { tryon as appTryon, type Tryon } from './tryon';
 
 // What the left column lists and the right column starts: the account, the garments, the person's own confirmed
 // pictures, and the chosen look. Choosing while a session runs switches it (tryon.change).
 
 export const mineLook = (c: Character): Look => characterLook(c, `我上传的 #${c.id}`);
-export const officialLook = (c: CatalogCharacter): Look => characterLook(c, c.name, c.prompt);
+export const officialLook = (c: CatalogCharacter): Look => characterLook(c, c.name, catalogPrompt(c));
 
 type LibraryDeps = {
   readonly api: Pick<Api, 'signedIn' | 'login' | 'signOut' | 'me' | 'garments' | 'characters' | 'catalogCharacters' | 'updateGarment' | 'removeGarment' | 'removeCharacter'> & {
@@ -58,7 +59,7 @@ export function createLibrary({ api, tryon }: LibraryDeps) {
   }
 
   async function signOut(): Promise<void> {
-    tryon.stop();
+    tryon.stop('automatic');
     try {
       await api.signOut();
     } catch (error) {
@@ -69,7 +70,7 @@ export function createLibrary({ api, tryon }: LibraryDeps) {
   watch(api.signedIn, (active) => {
     if (active) return;
     startupCleanup = false;
-    tryon.stop();
+    tryon.stop('automatic');
     me.value = null;
     garments.value = [];
     characters.value = [];
@@ -98,7 +99,7 @@ export function createLibrary({ api, tryon }: LibraryDeps) {
     try {
       await api.removeCharacter(c.id);
       const s = tryon.status.value;
-      if ((s.kind === 'on' || s.kind === 'starting') && s.look.key === mineLook(c).key) tryon.stop();
+      if ((s.kind === 'on' || s.kind === 'starting') && s.look.key === mineLook(c).key) tryon.stop('automatic');
       characters.value = characters.value.filter((x) => x.id !== c.id);
       keepChoice();
     } catch (error) {
@@ -126,7 +127,7 @@ export function createLibrary({ api, tryon }: LibraryDeps) {
   async function removeGarment(g: Garment): Promise<void> {
     problem.value = '';
     const s = tryon.status.value;
-    if ((s.kind === 'on' || s.kind === 'starting') && s.look.key === garmentLook(g).key) tryon.stop();
+    if ((s.kind === 'on' || s.kind === 'starting') && s.look.key === garmentLook(g).key) tryon.stop('automatic');
     try {
       await api.removeGarment(g.id);
       await refresh();

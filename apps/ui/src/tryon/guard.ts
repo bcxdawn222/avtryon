@@ -12,7 +12,7 @@ export const POINTS_PER_MINUTE = 50;
 export const START_BLOCKED_MESSAGE = '剩余时长不足 1 分钟，请先到会员中心查看时长。';
 export const REMIND_10M_MESSAGE = '剩余时长不足 10 分钟，注意控制时长或到会员中心查看。';
 export const REMIND_2M_MESSAGE = '剩余时长不足 2 分钟，快用完时会自动停止实时生成。';
-export const LOW_BALANCE_STOPPED_MESSAGE = '时长快用完了，已停止实时生成，切回原画';
+export const LOW_BALANCE_STOPPED_MESSAGE = '时长快用完了，已停止实时生成' + (__API_BASE__ === '/avtryon/api' ? '，切回原画' : '，显示暂停卡');
 
 export type StartCheckResult =
   | { readonly allowed: true }

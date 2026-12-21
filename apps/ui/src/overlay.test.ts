@@ -17,14 +17,16 @@ describe('overlay settings', () => {
 
   it('reads defaults for missing or invalid storage', () => {
     expect(readOverlay({ getItem: () => null }).aiText).toBe('AI生成');
-    expect(readOverlay({ getItem: () => '{bad json' }).showPip).toBe(true);
+    expect(readOverlay({ getItem: () => null }).showPip).toBe(false);
+    expect(readOverlay({ getItem: () => '{bad json' }).showPip).toBe(false);
+    expect(readOverlay({ getItem: () => '{"showPip":true}' }).showPip).toBe(true);
     expect(readOverlay({ getItem: () => { throw new Error('denied'); } }).aiX).toBe(0.08);
     expect(cleanOverlay({ aiFontRatio: 0.04 }).aiFontRatio).toBe(0.024);
     expect(cleanOverlay({ aiX: 0.5, aiY: 0.07 }).aiX).toBe(0.08);
   });
 
   it('hit-tests the on-air picture-in-picture and label boxes', () => {
-    const state = cleanOverlay({});
+    const state = cleanOverlay({ showPip: true });
     const label = labelBox(state);
     const pip = pipBox(state);
     expect(hitOverlay(label.x + label.width / 2, label.y + label.height / 2, state)).toBe('label');

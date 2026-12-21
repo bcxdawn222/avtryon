@@ -27,10 +27,9 @@ export function sourceFor(
   if (camera.kind === 'opening') return card('connecting');
   if (camera.kind !== 'on') return card('paused');
   if (tryon.kind === 'starting') return card('connecting');
-  if (tryon.kind === 'on') {
-    if (tryon.fresh) return { kind: 'result', picture: videos.result };
-    return showOriginalOnDrop ? { kind: 'camera', picture: videos.camera } : card('paused');
-  }
+  if (tryon.kind === 'on' && tryon.fresh) return { kind: 'result', picture: videos.result };
+  if (tryon.kind === 'off' && tryon.paused) return card('paused');
+  if (tryon.kind !== 'off' && !showOriginalOnDrop) return card('paused');
   return { kind: 'camera', picture: videos.camera };
 }
 

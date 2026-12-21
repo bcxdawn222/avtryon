@@ -19,9 +19,10 @@ const startBlocked = ref<string | null>(null);
 const line = computed(() => {
   const s = status.value;
   if (s.kind === 'starting') return `正在连接换装服务（${s.look.name}），对方看到的是连接卡。`;
-  if (s.kind === 'on' && s.fresh) return `正在实时生成：${s.look.name}`;
+  if (s.kind === 'on' && s.fresh) return `正在实时生成：${s.look.name} · ${tryon.model.value}`;
   if (s.kind === 'on') return `生成画面卡住了，对方暂时看到${showOriginalOnDrop.value ? '摄像头原画' : '暂停卡'}。`;
-  if (s.kind === 'failed') return s.message;
+  if (s.kind === 'failed') return `${s.message}（对方看到的是${showOriginalOnDrop.value ? '摄像头原画' : '暂停卡'}）`;
+  if (s.paused) return '画面已暂停，重新开始生成后恢复。';
   if (!cameraOn.value) return '先打开摄像头，才能开始实时生成。';
   if (!api.signedIn.value) return '在左边登录、选一个素材，再开始实时生成。';
   if (!chosen.value) return '在左边选一个素材。';

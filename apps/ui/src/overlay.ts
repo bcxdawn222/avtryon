@@ -26,7 +26,7 @@ const DEFAULT_OVERLAY: OverlayState = {
   aiY: 0.075,
   aiFontRatio: 0.024,
   aiColor: '#F5F5F7',
-  showPip: true,
+  showPip: false,
   pipX: 0.82,
   pipY: 0.8,
 };
