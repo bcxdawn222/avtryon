@@ -39,7 +39,6 @@ export type TryonDeps = {
   readonly camera: Pick<Camera, 'status'>;
   readonly cameraVideo: HTMLVideoElement;
   readonly openLink: OpenLink;
-  readonly firstFrameTimeoutMs?: number;
   readonly now?: () => number;
   /** Calls onFrame for every new frame of video; returns stop. */
   readonly watchFrames?: (video: HTMLVideoElement, onFrame: () => void) => () => void;
@@ -48,6 +47,7 @@ export type TryonDeps = {
 };
 
 const CHECK_MS = 100;
+const FIRST_FRAME_TIMEOUT_MS = 20_000;
 // The proxy allows up to 15 seconds for the old session to close.
 const CLOSE_WAIT_MS = 16_000;
 /** Start renewing this long before the ticket expires; retry after a failure while the user still has a live session. */
@@ -123,10 +123,9 @@ export function createTryon(deps: TryonDeps): Tryon {
   function play(track: MediaStreamTrack, mine: number): void {
     const stream = new MediaStream([track]);
     resultVideo.srcObject = stream;
-    resultVideo.play().catch((error: unknown) => {
+    resultVideo.play().catch(() => {
       if (mine !== attempt || resultVideo.srcObject !== stream) return;
-      if (deps.firstFrameTimeoutMs !== undefined) fail('浏览器无法播放试穿画面，请检查视频播放权限。');
-      else console.warn('try-on picture did not start:', error);
+      fail(__API_BASE__ === '/avtryon/api' ? '浏览器无法播放试穿画面，请检查视频播放权限。' : '无法播放试穿画面，已请求停止。');
     });
   }
 
@@ -217,7 +216,7 @@ export function createTryon(deps: TryonDeps): Tryon {
           if (current() && phase.value === 'connect') phase.value = 'generate';
         },
         onResultTrack(track) {
-          if (!current() || deps.firstFrameTimeoutMs === undefined) return;
+          if (!current()) return;
           const stream = resultVideo.srcObject;
           if (stream instanceof MediaStream && !stream.getVideoTracks().includes(track)) play(track, mine);
         },
@@ -236,14 +235,12 @@ export function createTryon(deps: TryonDeps): Tryon {
       link = opened;
       phase.value = 'connect';
       // Creating the upstream session can start the meter before either RTC or the video element is ready.
-      if (deps.firstFrameTimeoutMs !== undefined) {
-        const timer = setTimeout(() => {
-          if (!current() || status.value.kind !== 'starting') return;
-          const reason = phase.value === 'play' ? '试穿视频首帧未播放' : phase.value === 'connect' ? '视频连接超时，未收到首帧' : '服务未返回试穿首帧';
-          fail(`${reason}，已请求停止。`);
-        }, deps.firstFrameTimeoutMs);
-        unwatch.push(() => clearTimeout(timer));
-      }
+      const timer = setTimeout(() => {
+        if (!current() || status.value.kind !== 'starting') return;
+        const reason = phase.value === 'play' ? '试穿视频首帧未播放' : phase.value === 'connect' ? '视频连接超时，未收到首帧' : '服务未返回试穿首帧';
+        fail(`${reason}，已请求停止。`);
+      }, FIRST_FRAME_TIMEOUT_MS);
+      unwatch.push(() => clearTimeout(timer));
       const track = await opened.start(look);
       if (current()) show(track, look, mine, issued.expiresAt);
     } catch (error) {
@@ -286,7 +283,7 @@ export function createTryon(deps: TryonDeps): Tryon {
   }
 
   watch(camera.status, (s) => {
-    if (s.kind !== 'on') stop();
+    if (s.kind !== 'on') stop('automatic');
   }, { flush: 'sync' });
 
   return {
@@ -304,5 +301,4 @@ if (__API_BASE__ !== '/avtryon/api') watch(showOriginalOnDrop, (v) => localStora
 
 export const tryon = createTryon({
   api: appApi, camera: appCamera, cameraVideo: appCameraVideo, openLink: openXmaxLink,
-  firstFrameTimeoutMs: __API_BASE__ === '/avtryon/api' ? 20_000 : undefined,
 });

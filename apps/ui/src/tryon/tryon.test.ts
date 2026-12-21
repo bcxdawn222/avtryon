@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computed, shallowRef, watch } from 'vue';
 import type { CameraStatus } from '../camera/camera';
+import { sourceFor } from '../camera/feed';
 import { ApiError } from './api';
 import type { LinkOptions, XmaxLink } from './link';
 import { characterLook, garmentLook, type Look } from './look';
@@ -20,7 +21,6 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 function setup(options: {
   ticket?: (character?: number | string) => Promise<{ ticket: string; expiresAt: number; model: string }>;
   failFirstStart?: boolean;
-  firstFrameTimeoutMs?: number;
   startTrack?: () => Promise<MediaStreamTrack>;
 } = {}) {
   const cameraStatus = shallowRef<CameraStatus>(cameraOn);
@@ -49,7 +49,6 @@ function setup(options: {
   let check = () => {};
   const tryon = createTryon({
     api: { ticket, closeStaleSessions }, camera: { status: computed(() => cameraStatus.value) },
-    firstFrameTimeoutMs: options.firstFrameTimeoutMs,
     cameraVideo: document.createElement('video'), openLink, now: () => time,
     watchFrames: (_v, onFrame) => ((frame = onFrame), () => (frame = () => {})),
     every: (_ms, fn) => ((check = fn), () => (check = () => {})),
@@ -92,7 +91,7 @@ describe('try-on', () => {
     try {
       let finish!: (track: MediaStreamTrack) => void;
       const pending = new Promise<MediaStreamTrack>(resolve => { finish = resolve; });
-      const { tryon, links } = setup({ firstFrameTimeoutMs: 20_000, startTrack: () => pending });
+      const { tryon, links } = setup({ startTrack: () => pending });
       const starting = tryon.start(HERO);
       await vi.advanceTimersByTimeAsync(1);
       await vi.advanceTimersByTimeAsync(20_000);
@@ -107,8 +106,8 @@ describe('try-on', () => {
     }
   });
 
-  it('follows a replacement result track within one web session and ignores it after stop', async () => {
-    const { tryon, links, ticket, frameAt } = setup({ firstFrameTimeoutMs: 20_000 });
+  it('follows a replacement result track within one session and ignores it after stop', async () => {
+    const { tryon, links, ticket, frameAt } = setup();
     vi.spyOn(tryon.resultVideo, 'play').mockResolvedValue(undefined);
     await tryon.start(HERO);
     expect(tryon.phase.value).toBe('play');
@@ -127,7 +126,7 @@ describe('try-on', () => {
   });
 
   it('requires a presented frame, not just a track, and leaves a successful retry running', async () => {
-    const { tryon, links, frameAt } = setup({ firstFrameTimeoutMs: 20_000 });
+    const { tryon, links, frameAt } = setup();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await tryon.start(HERO);
@@ -148,7 +147,7 @@ describe('try-on', () => {
   });
 
   it('closes on playback rejection but ignores a rejection from a stopped attempt', async () => {
-    const { tryon, links, frameAt } = setup({ firstFrameTimeoutMs: 20_000 });
+    const { tryon, links, frameAt } = setup();
     let reject!: (error: Error) => void;
     const pending = new Promise<void>((_, fail) => { reject = fail; });
     vi.spyOn(tryon.resultVideo, 'play').mockRejectedValueOnce(new Error('blocked')).mockReturnValueOnce(pending).mockResolvedValue(undefined);
@@ -383,6 +382,27 @@ describe('try-on', () => {
     expect(links[1]!.link.closed).toBe(1);
   });
 
+  it('keeps the output paused across a camera switch or recovery, but not after manual stop', async () => {
+    const { tryon, cameraStatus, frameAt, links } = setup();
+    const videos = { camera: document.createElement('video'), result: tryon.resultVideo };
+    const output = () => sourceFor(cameraStatus.value, tryon.status.value, false, videos);
+    for (const lost of [false, true]) {
+      await tryon.start(COAT);
+      frameAt(10);
+      if (lost) cameraStatus.value = { kind: 'lost', label: 'x' };
+      cameraStatus.value = { kind: 'off' };
+      cameraStatus.value = { kind: 'opening' };
+      cameraStatus.value = cameraOn;
+      expect(output()).toEqual({ kind: 'card', card: 'paused' });
+    }
+    expect(links.map(({ link }) => link.closed)).toEqual([1, 1]);
+    await tryon.start(COAT);
+    tryon.stop();
+    cameraStatus.value = { kind: 'off' };
+    cameraStatus.value = cameraOn;
+    expect(output().kind).toBe('camera');
+  });
+
   it('shows the ticket model only for this run and keeps automatic stop distinct from manual stop', async () => {
     const { tryon, frameAt, links, cameraStatus } = setup({ ticket: async () => ({ ticket: 'test', model: 'test-model', expiresAt: 0 }) });
     await tryon.start(COAT);
@@ -395,8 +415,8 @@ describe('try-on', () => {
     expect(links[0]!.link.closed).toBe(1);
     expect(tryon.model.value).toBe('');
     cameraStatus.value = { kind: 'off' };
-    expect(tryon.status.value).toEqual({ kind: 'off' });
     cameraStatus.value = cameraOn;
+    expect(tryon.status.value).toEqual({ kind: 'off', paused: true });
     await tryon.start(DRESS);
     tryon.stop();
     expect(tryon.status.value).toEqual({ kind: 'off' });
