@@ -151,7 +151,7 @@ body { margin: 0; }
 .update-notice button:hover { filter: brightness(1.15); }
 @media (prefers-reduced-motion: no-preference) {
   .update-notice { animation: update-in .2s ease-out; }
-  @keyframes update-in { from { opacity: 0; transform: translateY(-8px); } }
+  @keyframes update-in { from { opacity: 0; } }
 }
 .page { min-width: 0; overflow-y: auto; padding: 20px 24px; border-radius: var(--panel-radius); background: var(--bg-panel); }
 .page.studio { padding: 0; background: none; }
