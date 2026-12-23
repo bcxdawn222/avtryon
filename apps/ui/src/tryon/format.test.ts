@@ -72,12 +72,23 @@ describe('upload size', () => {
     }
   });
 
-  it.each(['portrait', 'landscape'] as const)('keeps the 720p upload budget before the %s crop', orientation => {
-    const expected = orientation === 'portrait' ? { width: 404, height: 720 } : { width: 1280, height: 720 };
-    for (const height of [720, 1080, 1440, 2160]) {
-      expect(cameraUploadSize({ width: height * 16 / 9, height }, X21, orientation)).toEqual(expected);
+  it.each(['portrait', 'portraitFhd'] as const)('uses the actual desktop crop budget for %s', orientation => {
+    for (const [width, height, uploadWidth, uploadHeight] of [
+      [640, 360, 200, 360], [1280, 720, 404, 720],
+      [1920, 1080, 604, 1080], [2560, 1440, 720, 1280], [3840, 2160, 720, 1280],
+      [1080, 1920, 720, 1280], [606, 1080, 606, 1076],
+    ] as const) {
+      expect(cameraUploadSize({ width, height }, X21, orientation)).toEqual({ width: uploadWidth, height: uploadHeight });
     }
-    expect(cameraUploadSize({ width: 640, height: 360 }, X21, orientation).height).toBe(360);
+  });
+
+  it('keeps the existing landscape and classic budgets', () => {
+    const hd = { width: 1920, height: 1080 };
+    expect(cameraUploadSize(hd, X21, 'landscape')).toEqual({ width: 1280, height: 720 });
+    expect(cameraUploadSize(hd, X21, 'landscapeFhd')).toEqual({ width: 1280, height: 720 });
+    expect(cameraUploadSize(hd, X21, 'classic')).toEqual({ width: 960, height: 720 });
+    expect(cameraUploadSize({ width: 1920, height: 1440 }, X21, 'landscape')).toEqual({ width: 960, height: 720 });
+    expect(cameraUploadSize({ width: 640, height: 480 }, X21, 'landscape')).toEqual({ width: 640, height: 480 });
   });
   it('a 720p laptop camera goes as it is', () => expect(uploadSize({ width: 1280, height: 720 }, X21)).toEqual({ width: 1280, height: 720 }));
   it('a 4K camera is scaled into 1920x1080', () => expect(uploadSize({ width: 3840, height: 2160 }, X21)).toEqual({ width: 1920, height: 1080 }));

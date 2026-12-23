@@ -16,6 +16,18 @@ describe('promptFor and look promptOf', () => {
     }
   });
 
+  it('follows the live mouth and expressions for the three default built-in and uploaded outfits', () => {
+    const looks = [preset('视频中人物衣服替换成参考图中衣服'),
+      preset('将参考图的上衣穿到视频人物身上，其他保持不变'),
+      preset('将参考图的下装穿到视频人物身上，其他保持不变'),
+      ...(['top', 'bottom', 'dress'] as const).map(kind => garmentLook({ id: kind, name: kind, url: 'mock', kind }))];
+    for (const look of looks) {
+      const prompt = promptOf(look);
+      for (const phrase of ['逐帧跟随原视频人物', '说话时的嘴唇开合', '表情和动作', '闭嘴停顿', '不采用参考人物的嘴型',
+        '保持视频人物原有的脸', '遮挡衣物', '颜色、材质、版型']) expect(prompt).toContain(phrase);
+    }
+  });
+
   it('limits edits to the selected part, without dressing the user for accessories or custom instructions', () => {
     const bottom = promptOf(preset('将参考图的下装穿到视频人物身上，其他保持不变'));
     expect(bottom).toContain('下装');

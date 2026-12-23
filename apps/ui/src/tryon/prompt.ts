@@ -35,6 +35,7 @@ export function promptFor(garmentName: string, kind?: GarmentKind): string {
       : `将参考图的${resolved === 'bottom' ? '下装' : '上衣'}穿到视频人物身上，其他保持不变`;
     const edges = resolved === 'bottom' ? '腰线、裤脚或裙摆' : '领口、肩线和袖口';
     return `${change}。只取参考图的服装，保持视频人物原有的脸、发型、发长、发际线、体型、动作和背景，不增加头发，不美颜、不瘦身。`
+      + '逐帧跟随原视频人物说话时的嘴唇开合、口型、表情和动作，保留原视频中的闭嘴停顿，不采用参考人物的嘴型。'
       + `手指、手持物和头发按原视频的前后关系遮挡衣物。抬手、起身、转身和遮挡移开时，${edges}紧随身体，保持同款颜色、材质和轮廓连续，不露出被替换的原衣${BACK_VIEW}。`;
   }
   if (resolved === 'dress') {

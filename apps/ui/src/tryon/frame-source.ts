@@ -1,5 +1,5 @@
 import type { RealtimeExternalFrameSink, RealtimeExternalVideoSource, RealtimeVideoFormat } from '@xmaxai/web-sdk';
-import { ORIENTATION, cropFor } from '../orientation';
+import { ORIENTATION, cropFor, frameFor, isPortrait, type Orientation } from '../orientation';
 import { createUploadPacer, uploadSize, type Size } from './format';
 
 // Hands the frames the page already shows to the SDK, instead of the camera track: given the track, the RTC layer
@@ -11,9 +11,20 @@ declare const MediaStreamTrackProcessor: {
 
 const MAX_CONSECUTIVE_ERRORS = 10;
 
+const isDesktopPortrait = (orientation: Orientation) => __API_BASE__ !== '/avtryon/api' && isPortrait(orientation);
+const uploadScale = (width: number, height: number) => Math.min(1, 1280 / Math.max(width, height), 720 / Math.min(width, height));
+
 export function cameraUploadSize(source: Size, supported: readonly Size[], orientation = ORIENTATION): Size {
   const { width, height } = source;
-  const scale = Math.min(1, 1280 / Math.max(width, height), 720 / Math.min(width, height));
+  if (isDesktopPortrait(orientation) && width > height) {
+    // The canvas can crop at fractional pixels; keep exact 9:16 until limiting and aligning for the SDK.
+    const portrait = frameFor(orientation);
+    const visibleWidth = height * portrait.width / portrait.height;
+    const scale = uploadScale(visibleWidth, height);
+    const limited = uploadSize({ width: visibleWidth * scale, height: height * scale }, supported);
+    return { width: limited.width - limited.width % 4, height: limited.height - limited.height % 4 };
+  }
+  const scale = uploadScale(width, height);
   return uploadSize(cropFor(orientation, { width: Math.round(width * scale), height: Math.round(height * scale) }), supported);
 }
 
@@ -44,6 +55,7 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
   let errors = 0;
   let errorLimit = MAX_CONSECUTIVE_ERRORS;
   let resize: ReturnType<typeof drawingContext> | undefined;
+  let preservePortrait = isDesktopPortrait(ORIENTATION) && video.videoWidth > video.videoHeight;
 
   function uploadFrame(input: HTMLVideoElement | VideoFrame): VideoFrame {
     const { width, height } = videoFormat;
@@ -62,7 +74,18 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
     }
     resize ??= drawingContext(videoFormat);
     resize.imageSmoothingQuality = 'high';
-    resize.drawImage(input, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height);
+    if (isDesktopPortrait(ORIENTATION) && size.width > size.height) preservePortrait = true;
+    if (preservePortrait) {
+      // Trim to the aligned canvas ratio, then scale both axes equally. If the source shrinks mid-session,
+      // keep the SDK's fixed canvas but centre the unscaled crop instead of stretching or enlarging it.
+      const scale = Math.min(size.width / width, size.height / height);
+      const drawn = Math.min(1, scale);
+      if (drawn < 1) resize.clearRect(0, 0, width, height);
+      resize.drawImage(input, (size.width - width * scale) / 2, (size.height - height * scale) / 2,
+        width * scale, height * scale, width * (1 - drawn) / 2, height * (1 - drawn) / 2, width * drawn, height * drawn);
+    } else {
+      resize.drawImage(input, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height);
+    }
     return new VideoFrame(resize.canvas, { timestamp });
   }
 
