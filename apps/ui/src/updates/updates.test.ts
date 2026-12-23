@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createApi } from '../tryon/api';
-import { readRelease } from './updates';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApp, ref } from 'vue';
+import { api, createApi } from '../tryon/api';
+import { readRelease, useUpdates } from './updates';
 
 const base = 'https://updates.test/avtryon/api';
 const manifest = {
@@ -38,5 +39,80 @@ describe('desktop releases', () => {
     expect(fetcher.mock.calls[0]?.[1]?.headers).toBeUndefined();
     expect(api.signedIn.value).toBe(true);
     expect(storage.removeItem).not.toHaveBeenCalled();
+  });
+});
+
+const release = (version: string) => ({
+  version: `v${version}`, notes: [], sha256: 'AB'.repeat(32),
+  url: new URL(`../releases/avtryon-v${version}-win-x64.zip`, `${__API_BASE__}/`).href,
+});
+let unmount: (() => void) | undefined;
+
+async function mount(busy = ref(false)) {
+  unmount?.();
+  let updates: ReturnType<typeof useUpdates> | undefined;
+  const element = document.createElement('div');
+  const app = createApp({ setup() { updates = useUpdates(() => busy.value); return () => null; } });
+  app.mount(element);
+  unmount = () => app.unmount();
+  if (!updates) throw new Error('Expected mounted updates');
+  const state = updates;
+  await vi.waitFor(() => expect(state.available.value?.version).toBe('0.3.0'));
+  return state;
+}
+
+describe('update deferral for the window session', () => {
+  afterEach(() => {
+    unmount?.();
+    unmount = undefined;
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  it('remembers Later after the app remounts, but not in a fresh session', async () => {
+    vi.spyOn(api, 'updateInfo').mockResolvedValue(release('0.3.0'));
+    const updates = await mount();
+    expect(updates.dialog.value?.version).toBe('0.3.0');
+    updates.dismiss();
+    const reloaded = await mount();
+    expect(reloaded.dialog.value).toBeNull();
+    await reloaded.check();
+    expect(reloaded.dialog.value?.version).toBe('0.3.0');
+    sessionStorage.clear();
+    expect((await mount()).dialog.value?.version).toBe('0.3.0');
+  });
+
+  it('remembers individually dismissed versions when the manifest rolls back', async () => {
+    const request = vi.spyOn(api, 'updateInfo').mockResolvedValue(release('0.3.0'));
+    const busy = ref(false);
+    const updates = await mount(busy);
+    updates.dismiss();
+    busy.value = true;
+    request.mockResolvedValue(release('0.3.1'));
+    await updates.check('background');
+    expect(updates.notice.value?.version).toBe('0.3.1');
+    updates.dismiss();
+    busy.value = false;
+    request.mockResolvedValue(release('0.3.0'));
+    await updates.check('background');
+    expect(updates.available.value?.version).toBe('0.3.0');
+    expect(updates.dialog.value).toBeNull();
+    expect(updates.notice.value).toBeNull();
+    await updates.check();
+    expect(updates.dialog.value?.version).toBe('0.3.0');
+  });
+
+  it.each(['access', 'write'] as const)('still defers in the current page and permits manual check if storage %s fails', async failure => {
+    const denied = () => { throw new DOMException('Storage unavailable', 'SecurityError'); };
+    if (failure === 'access') vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(denied);
+    else vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied);
+    vi.spyOn(api, 'updateInfo').mockResolvedValue(release('0.3.0'));
+    const updates = await mount();
+    expect(updates.dialog.value?.version).toBe('0.3.0');
+    updates.dismiss();
+    await updates.check('background');
+    expect(updates.dialog.value).toBeNull();
+    await updates.check();
+    expect(updates.dialog.value?.version).toBe('0.3.0');
   });
 });

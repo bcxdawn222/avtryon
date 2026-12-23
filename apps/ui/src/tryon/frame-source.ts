@@ -55,7 +55,6 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
   let errors = 0;
   let errorLimit = MAX_CONSECUTIVE_ERRORS;
   let resize: ReturnType<typeof drawingContext> | undefined;
-  let preservePortrait = isDesktopPortrait(ORIENTATION) && video.videoWidth > video.videoHeight;
 
   function uploadFrame(input: HTMLVideoElement | VideoFrame): VideoFrame {
     const { width, height } = videoFormat;
@@ -74,8 +73,7 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
     }
     resize ??= drawingContext(videoFormat);
     resize.imageSmoothingQuality = 'high';
-    if (isDesktopPortrait(ORIENTATION) && size.width > size.height) preservePortrait = true;
-    if (preservePortrait) {
+    if (isDesktopPortrait(ORIENTATION)) {
       // Trim to the aligned canvas ratio, then scale both axes equally. If the source shrinks mid-session,
       // keep the SDK's fixed canvas but centre the unscaled crop instead of stretching or enlarging it.
       const scale = Math.min(size.width / width, size.height / height);

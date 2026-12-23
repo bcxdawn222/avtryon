@@ -63,6 +63,7 @@ afterEach(() => {
   root.remove();
   delete chrome.webview;
   vi.restoreAllMocks();
+  sessionStorage.clear();
 });
 
 describe('desktop update dialog', () => {

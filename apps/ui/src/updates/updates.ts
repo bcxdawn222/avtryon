@@ -1,6 +1,8 @@
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { api } from '../tryon/api';
 
+const DISMISSED_PREFIX = 'avtryon.updateDismissed.';
+
 export interface Release {
   readonly version: string;
   readonly notes: readonly string[];
@@ -37,7 +39,7 @@ export function useUpdates(isBusy: () => boolean) {
   let timer: number;
   let pending: Promise<unknown> | undefined;
 
-  let dismissed: string | undefined;
+  const dismissed = new Set<string>();
   let announced: string | undefined;
   let noticeTimer: number | undefined;
 
@@ -46,15 +48,30 @@ export function useUpdates(isBusy: () => boolean) {
     notice.value = null;
   }
 
+  function wasDismissed(version: string): boolean {
+    if (dismissed.has(version)) return true;
+    try {
+      return window.sessionStorage.getItem(`${DISMISSED_PREFIX}${version}`) === '1';
+    } catch {
+      return false;
+    }
+  }
+
   function dismiss(): void {
-    dismissed = (dialog.value ?? notice.value)?.version;
+    const version = (dialog.value ?? notice.value)?.version;
+    if (version) {
+      dismissed.add(version);
+      try {
+        window.sessionStorage.setItem(`${DISMISSED_PREFIX}${version}`, '1');
+      } catch { /* Storage is optional; Later still works on this page. */ }
+    }
     dialog.value = null;
     hideNotice();
   }
 
   function present(manual: boolean): void {
     const release = available.value;
-    if (!release || dialog.value || (!manual && dismissed === release.version)) return;
+    if (!release || dialog.value || (!manual && wasDismissed(release.version))) return;
     if (document.hidden || document.querySelector('dialog[open]')) return;
     // Show an in-app notice without taking focus while streaming. The full prompt waits for idle.
     if (!manual && isBusy()) {
