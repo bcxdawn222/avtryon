@@ -4,8 +4,8 @@
 
 ## 首次交付前
 
-- 本地已有 `v0.2.0` 标签，但该标签内的 UI 版本仍是 `0.1.0`。本次将首个带提醒的候选版本设为 `0.2.1`。旧版不会凭空获得弹窗，首次需人工交付完整新版。正式发布前另核对已向客户发出的最高版本和远端标签，避免复用或倒退。
-- 在同一次发布中保持 `apps/ui/package.json` 的 `version`、`apps/host/Avtryon.Host.csproj` 的 `Version`、发布标签 `v0.2.1` 和服务端清单一致。后续依次递增，例如 `0.2.2`。只使用三段非负整数正式版本，不加测试后缀。
+- 本地已有 `v0.2.0` 标签，但该标签内的 UI 版本仍是 `0.1.0`。本次将首个带提醒的候选版本设为 `0.2.6`。旧版不会凭空获得弹窗，首次需人工交付完整新版。正式发布前另核对已向客户发出的最高版本和远端标签，避免复用或倒退。
+- 在同一次发布中保持 `apps/ui/package.json` 的 `version`、`apps/host/Avtryon.Host.csproj` 的 `Version`、发布标签 `v0.2.6` 和服务端清单一致。后续依次递增，例如 `0.2.2`。只使用三段非负整数正式版本，不加测试后缀。
 - 客户端正式构建变量 `AVTRYON_API_BASE=https://47.116.6.0/avtryon/api`，来自 `.github/workflows/release.yml`。默认本地地址无法给客户使用。API 需支持当前登录拼图、登录及公开的 `GET /api/version`；`ALLOWED_ORIGINS` 需含 `https://app.avtryon`，`PUBLIC_BASE_URL=https://47.116.6.0/avtryon`。按实际部署核验 HTTPS 证书、清单、登录和客户端跨域访问，不能仅凭仓库配置认定线上可用。
 - Windows 11 x64 客户机需有 .NET 10 Desktop Runtime x64 和 WebView2 Runtime。现有构建使用 `dotnet build`，不是免运行时的独立安装程序。虚拟摄像头走现有 `register-camera.cmd` 与管理员权限注册流程。客户说明 `docs/desktop-guide.txt` 随包放到根目录 `README.txt`。
 - 用审查过的干净源码构建，确认当前新登录、图标、音频驱动依赖、前后端及更新代码均已纳入对应版本。不要把本机工作目录、调试产物、配置、浏览器资料、密码、数据库、日志、帧环或服务端源码发给客户。
@@ -29,17 +29,17 @@ location ^~ /avtryon/releases/ {
 }
 ```
 
-该目录只放获准公开的版本 ZIP；若不允许公开下载，须另行确定下载授权方案再发布。客户端只接受构建时 API 同站点、同前缀的固定 HTTPS 直链，例如 `https://47.116.6.0/avtryon/releases/avtryon-v0.2.1-win-x64.zip`。不接受重定向、查询参数、其他域名或不对应版本的文件名。不能把 GitHub 页面或跳转链接直接填进清单。
+该目录只放获准公开的版本 ZIP；若不允许公开下载，须另行确定下载授权方案再发布。客户端只接受构建时 API 同站点、同前缀的固定 HTTPS 直链，例如 `https://47.116.6.0/avtryon/releases/avtryon-v0.2.6-win-x64.zip`。不接受重定向、查询参数、其他域名或不对应版本的文件名。不能把 GitHub 页面或跳转链接直接填进清单。
 
 ## 每次正式发布（获批后）
 
-1. 核对版本、正式 API 和干净构建，完成检查与真实 Windows 客户机试装。现有标签流程会在推送 `v*` 时执行 `build.ps1` 和 `scripts/release/package.ps1 -Tag v0.2.1` 并对外发布；不要把推标签当作本地试打包。更新时替换示例版本。检查最终 ZIP 的内容和 SHA-256（`Get-FileHash -Algorithm SHA256`）。当前流程不提供代码签名，SHA-256 用于校验文件一致性，不等同于签名。
+1. 核对版本、正式 API 和干净构建，完成检查与真实 Windows 客户机试装。现有标签流程会在推送 `v*` 时执行 `build.ps1` 和 `scripts/release/package.ps1 -Tag v0.2.6` 并对外发布；不要把推标签当作本地试打包。更新时替换示例版本。检查最终 ZIP 的内容和 SHA-256（`Get-FileHash -Algorithm SHA256`）。当前流程不提供代码签名，SHA-256 用于校验文件一致性，不等同于签名。
 2. **先放包，后改清单**。将同一份最终 ZIP 放到对应官方直链，以客户端来源确认状态 200、跨域允许且下载后 SHA-256 一致。不要替换已发布版本下的文件。首发向客户提供同一 ZIP 和校验值。
 3. 仅由运维更新 API 进程的以下配置；示例中的校验值必须替换。服务从进程环境读取，按部署方式使之生效，安排在不会中断业务的时段。不要把敏感配置复制到客户包。
 
 ```text
-AVTRYON_LATEST_VERSION=0.2.1
-AVTRYON_UPDATE_URL=https://47.116.6.0/avtryon/releases/avtryon-v0.2.1-win-x64.zip
+AVTRYON_LATEST_VERSION=0.2.6
+AVTRYON_UPDATE_URL=https://47.116.6.0/avtryon/releases/avtryon-v0.2.6-win-x64.zip
 AVTRYON_UPDATE_SHA256=<最终 ZIP 的 64 位十六进制 SHA-256>
 AVTRYON_UPDATE_NOTES=增加启动更新提醒|使用中只显示更新入口
 AVTRYON_UPDATE_FORCE=0

@@ -102,6 +102,9 @@ sealed class MainForm : Form
     {
         switch (HostMessage.Parse(json))
         {
+            case TryonStatsMessage statsMessage:
+                log.Write(statsMessage.Stats);
+                break;
             case Ready ready when !FrameRing.SizeOk(ready.Width, ready.Height):
                 log.Write(new Page(ready.UiVersion, webview2));
                 WriteStatus("failed", web.CoreWebView2.Source, ready.UiVersion, webview2, $"page frame size {ready.Width}x{ready.Height}");

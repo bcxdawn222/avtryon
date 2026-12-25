@@ -1,6 +1,9 @@
+import type { DownlinkVideoStatistics, RealtimeTiming, UplinkVideoStatistics } from '@xmaxai/web-sdk';
+import { inHost, postToHost } from '../host';
 import { UPLOAD_FPS, UPLOAD_KBPS } from './format';
 import { cameraUploadSize, createFrameSource } from './frame-source';
 import { promptOf, type Look } from './look';
+import { faceRestorationRequested } from './face-restoration';
 import type { LinkStatsPatch } from './stats';
 
 // The only place that uses the Xmax Web SDK, loaded on first use. The SDK holds our av1 ticket as its API key and,
@@ -32,11 +35,9 @@ export type OpenLink = (options: LinkOptions) => Promise<XmaxLink>;
 export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onStats, onConnected, onResultTrack }) => {
   const sdk = await import('@xmaxai/web-sdk');
   const client = new sdk.XmaxClient(new sdk.XmaxConfiguration({
-    apiKey: ticket, environment: sdk.XmaxEnvironment.china, loggerOptions: sdk.XmaxLoggerOption.none,
+    apiKey: ticket, environment: sdk.XmaxEnvironment.china, loggerOptions: inHost() ? sdk.XmaxLoggerOption.performance : sdk.XmaxLoggerOption.none,
   }));
-  // Agora is the only transport shipped (build/xmax-proxy.ts) and the only one x2.1 supports.
-  // New Live disables adaptive quality and face restoration; face restoration patches a zoomed face back over the
-  // frame and visibly doubles/warps the face on full-person character presets.
+  // Agora is the only transport shipped (build/xmax-proxy.ts) and the only one supported by the pinned integration.
   const manager = client.createRealtimeManager(new sdk.RealtimeConfiguration({ model, provider: sdk.RtcProvider.agora, isAdaptiveQualityEnabled: false }));
   // The SDK only enters Generating, and only then sends the heartbeats services/api bills by, after its own view has
   // shown the result for 750 ms (requestVideoFrameCallback plus render warmup). So its view plays the result as well,
@@ -52,6 +53,9 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
   view.attach(host);
   let closed = false;
   let remote: MediaStreamTrack | undefined;
+  let uplink: UplinkVideoStatistics | undefined;
+  let downlink: DownlinkVideoStatistics | undefined;
+  let timing: RealtimeTiming | undefined;
   manager.setRemoteMediaTracksListener((tracks) => {
     remote = tracks?.videoTrack;
     if (!closed && remote) onResultTrack?.(remote);
@@ -60,10 +64,12 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
     if (!closed && state.connectionState === 'Connected') onConnected?.();
     if (!closed && state.reason?.kind === 'failure') onLost(state.reason.error.message || String(state.reason.error.code));
   });
-  if (onStats) {
+  if (onStats || inHost()) {
+    await manager.setTimingListener((snapshot) => { timing = snapshot; });
     await manager.setDownlinkVideoStatisticsListener((s) => {
+      downlink = s;
       if (closed) return;
-      onStats({
+      onStats?.({
         arrivalFps: s ? (s.decodeFrameRate ?? s.renderFrameRate ?? null) : null,
         delayMs: s ? (s.endToEndDelayMs ?? null) : null,
         downlinkKbps: s ? (s.bitrateKbps ?? null) : null,
@@ -71,9 +77,8 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
     });
     await manager.setUplinkVideoStatisticsListener((s) => {
       if (closed) return;
-      onStats({
-        uplinkKbps: s ? (s.bitrateKbps ?? null) : null,
-      });
+      uplink = s;
+      onStats?.({ uplinkKbps: s ? (s.bitrateKbps ?? null) : null });
     });
   }
   await manager.setRemoteAudioVolume(0);
@@ -82,13 +87,50 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
     ...size, fps: UPLOAD_FPS, maximumBitrate: UPLOAD_KBPS, encoderPreference: sdk.RealtimeVideoEncoderPreference.maintainFramerate,
   }));
   const local = await manager.createExternalVideoStream({ source });
+  const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined;
+  const camera = track?.getSettings();
+  const faceRestoration = faceRestorationRequested(window.location.search);
+  const diagnosticsTimer = inHost() ? window.setInterval(() => {
+    if (closed) return;
+    const frames = source.readDiagnostics();
+    postToHost({ t: 'tryonStats', stats: {
+      windowMs: frames.windowMs,
+      inputWidth: video.videoWidth, inputHeight: video.videoHeight,
+      cameraFps: camera?.frameRate ?? null,
+      sourceFps: frames.sourceFps,
+      uploadWidth: size.width, uploadHeight: size.height,
+      sentFps: frames.sentFps, pushP95Ms: frames.pushP95Ms, pushMaxMs: frames.pushMaxMs,
+      rateLimitedFrames: frames.rateLimitedFrames,
+      uplinkCaptureFps: uplink?.captureFrameRate ?? null,
+      uplinkEncodeFps: uplink?.encodeFrameRate ?? null,
+      uplinkSendFps: uplink?.sendFrameRate ?? null,
+      uplinkKbps: uplink?.bitrateKbps ?? null,
+      uplinkLossPercent: uplink?.packetLossPercent ?? null,
+      uplinkWidth: uplink?.width ?? null, uplinkHeight: uplink?.height ?? null,
+      downlinkDecodeFps: downlink?.decodeFrameRate ?? null,
+      downlinkRenderFps: downlink?.renderFrameRate ?? null,
+      downlinkKbps: downlink?.bitrateKbps ?? null,
+      downlinkLossPercent: downlink?.packetLossPercent ?? null,
+      downlinkDelayMs: downlink?.endToEndDelayMs ?? null,
+      downlinkWidth: downlink?.width ?? null, downlinkHeight: downlink?.height ?? null,
+      sdkCameraMs: timing?.cameraMs ?? null,
+      sdkPermissionMs: timing?.permissionMs ?? null,
+      sdkSessionMs: timing?.sessionMs ?? null,
+      sdkRtcJoinMs: timing?.rtcJoinMs ?? null,
+      sdkPublishMs: timing?.publishMs ?? null,
+      sdkFirstFrameMs: timing?.firstFrameMs ?? null,
+      sdkRenderWarmupMs: timing?.renderWarmupMs ?? null,
+      sdkTotalMs: timing?.totalMs ?? null,
+      faceRestoration,
+    } });
+  }, 10_000) : undefined;
 
   async function generate(look: Look): Promise<MediaStreamTrack | undefined> {
     const result = await manager.startGeneration({
       localStream: local,
       context: new sdk.RealtimeContext({ prompt: promptOf(look), referencePath: look.url }),
       restart: false,
-      faceRestoration: false,
+      faceRestoration,
     });
     if (closed) return;
     if (view.track !== result.videoTrack) view.track = result.videoTrack;
@@ -107,6 +149,7 @@ export const openXmaxLink: OpenLink = async ({ ticket, model, video, onLost, onS
     async close() {
       if (closed) return;
       closed = true;
+      if (diagnosticsTimer !== undefined) window.clearInterval(diagnosticsTimer);
       try {
         view.detach();
       } catch {

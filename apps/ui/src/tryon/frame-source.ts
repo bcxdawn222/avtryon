@@ -11,13 +11,26 @@ declare const MediaStreamTrackProcessor: {
 
 const MAX_CONSECUTIVE_ERRORS = 10;
 
+export type FrameSourceDiagnostics = {
+  readonly windowMs: number;
+  readonly sourceFps: number;
+  readonly sentFps: number;
+  readonly pushP95Ms: number;
+  readonly pushMaxMs: number;
+  readonly rateLimitedFrames: number;
+};
+
+export type MeasuredFrameSource = RealtimeExternalVideoSource & {
+  readDiagnostics(): FrameSourceDiagnostics;
+};
+
 export function cameraUploadSize(source: Size, supported: readonly Size[], orientation = ORIENTATION): Size {
   const { width, height } = source;
   const scale = Math.min(1, 1280 / Math.max(width, height), 720 / Math.min(width, height));
   return uploadSize(cropFor(orientation, { width: Math.round(width * scale), height: Math.round(height * scale) }), supported);
 }
 
-export function createFrameSource(video: HTMLVideoElement, videoFormat: RealtimeVideoFormat): RealtimeExternalVideoSource {
+export function createFrameSource(video: HTMLVideoElement, videoFormat: RealtimeVideoFormat): MeasuredFrameSource {
   let sink: RealtimeExternalFrameSink | undefined;
   let callback: number | undefined;
   let reader: ReadableStreamDefaultReader<VideoFrame> | undefined;
@@ -25,6 +38,11 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
   let timestamp = 0;
   let errors = 0;
   let resize: OffscreenCanvasRenderingContext2D | undefined;
+  let windowAt = performance.now();
+  let sourceFrames = 0;
+  let sentFrames = 0;
+  let rateLimitedFrames = 0;
+  const pushTimes: number[] = [];
 
   function stop(): void {
     if (callback !== undefined) video.cancelVideoFrameCallback(callback);
@@ -37,38 +55,66 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
   }
 
   function push(now: number, input: HTMLVideoElement | VideoFrame): void {
+    sourceFrames += 1;
     const target = sink;
-    if (!target?.isRequestingFrames) return;
-    if (now - lastSent >= 1000 / videoFormat.fps - 1) {
-      let frame: VideoFrame | undefined;
-      try {
-        timestamp = Math.max(timestamp + 1, Math.round(now * 1000));
-        // Portrait sends the centred 9:16 strip, the same crop the output shows (orientation.ts).
-        const visibleRect = cropFor(ORIENTATION, input instanceof HTMLVideoElement
-          ? { width: input.videoWidth, height: input.videoHeight }
-          : { width: input.displayWidth, height: input.displayHeight });
-        const { width, height } = videoFormat;
-        if (input instanceof VideoFrame || visibleRect.width > width || visibleRect.height > height) {
-          resize ??= new OffscreenCanvas(width, height).getContext('2d', { alpha: false })!;
-          resize.imageSmoothingQuality = 'high';
-          resize.drawImage(input, visibleRect.x, visibleRect.y, visibleRect.width, visibleRect.height, 0, 0, width, height);
-          frame = new VideoFrame(resize.canvas, { timestamp });
-        } else {
-          frame = new VideoFrame(input, { timestamp, visibleRect, displayWidth: width, displayHeight: height });
-        }
-        target.pushVideo(frame);
-        lastSent = now;
-        errors = 0;
-      } catch (error) {
-        if (++errors >= MAX_CONSECUTIVE_ERRORS) {
-          stop();
-          target.reportError(error instanceof Error ? error : new Error('camera frame not sent'));
-          return;
-        }
-      } finally {
-        frame?.close();
-      }
+    if (!target?.isRequestingFrames) {
+      return;
     }
+    if (now - lastSent < 1000 / videoFormat.fps - 1) {
+      rateLimitedFrames += 1;
+      return;
+    }
+    const started = performance.now();
+    let frame: VideoFrame | undefined;
+    try {
+      timestamp = Math.max(timestamp + 1, Math.round(now * 1000));
+      // Portrait sends the centred 9:16 strip, the same crop the output shows (orientation.ts).
+      const visibleRect = cropFor(ORIENTATION, input instanceof HTMLVideoElement
+        ? { width: input.videoWidth, height: input.videoHeight }
+        : { width: input.displayWidth, height: input.displayHeight });
+      const { width, height } = videoFormat;
+      if (input instanceof VideoFrame || visibleRect.width > width || visibleRect.height > height) {
+        resize ??= new OffscreenCanvas(width, height).getContext('2d', { alpha: false })!;
+        resize.imageSmoothingQuality = 'high';
+        resize.drawImage(input, visibleRect.x, visibleRect.y, visibleRect.width, visibleRect.height, 0, 0, width, height);
+        frame = new VideoFrame(resize.canvas, { timestamp });
+      } else {
+        frame = new VideoFrame(input, { timestamp, visibleRect, displayWidth: width, displayHeight: height });
+      }
+      target.pushVideo(frame);
+      lastSent = now;
+      sentFrames += 1;
+      errors = 0;
+    } catch (error) {
+      if (++errors >= MAX_CONSECUTIVE_ERRORS) {
+        stop();
+        target.reportError(error instanceof Error ? error : new Error('camera frame not sent'));
+        return;
+      }
+    } finally {
+      frame?.close();
+      pushTimes.push(performance.now() - started);
+    }
+  }
+
+  function readDiagnostics(): FrameSourceDiagnostics {
+    const now = performance.now();
+    const windowMs = Math.max(1, now - windowAt);
+    const ordered = [...pushTimes].sort((a, b) => a - b);
+    const result = {
+      windowMs,
+      sourceFps: sourceFrames * 1000 / windowMs,
+      sentFps: sentFrames * 1000 / windowMs,
+      pushP95Ms: ordered.length ? ordered[Math.ceil(ordered.length * 0.95) - 1]! : 0,
+      pushMaxMs: ordered.at(-1) ?? 0,
+      rateLimitedFrames,
+    };
+    windowAt = now;
+    sourceFrames = 0;
+    sentFrames = 0;
+    rateLimitedFrames = 0;
+    pushTimes.length = 0;
+    return result;
   }
 
   function send(now: number): void {
@@ -103,6 +149,7 @@ export function createFrameSource(video: HTMLVideoElement, videoFormat: Realtime
 
   return {
     videoFormat,
+    readDiagnostics,
     async start(target) {
       if (sink) throw new Error('frame source already started');
       sink = target;

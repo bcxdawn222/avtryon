@@ -14,6 +14,7 @@ public sealed class DiagLogTests : IDisposable
         ["stageTimed"] = ["t", "at", "stage", "ms"],
         ["page"] = ["t", "at", "ui", "webView2"],
         ["frames"] = ["t", "at", "seconds", "count", "frameErrors", "rejected", "seqGaps", "seqMissed", "ageP50", "ageP95", "ageMax"],
+        ["tryonPerformance"] = ["t", "at", "windowMs", "inputWidth", "inputHeight", "cameraFps", "sourceFps", "uploadWidth", "uploadHeight", "sentFps", "pushP95Ms", "pushMaxMs", "rateLimitedFrames", "uplinkCaptureFps", "uplinkEncodeFps", "uplinkSendFps", "uplinkKbps", "uplinkLossPercent", "uplinkWidth", "uplinkHeight", "downlinkDecodeFps", "downlinkRenderFps", "downlinkKbps", "downlinkLossPercent", "downlinkDelayMs", "downlinkWidth", "downlinkHeight", "sdkCameraMs", "sdkPermissionMs", "sdkSessionMs", "sdkRtcJoinMs", "sdkPublishMs", "sdkFirstFrameMs", "sdkRenderWarmupMs", "sdkTotalMs", "faceRestoration"],
         ["failure"] = ["t", "at", "code", "status"],
         ["crash"] = ["t", "at", "exceptionType", "hResult", "frames"],
     };
@@ -40,6 +41,9 @@ public sealed class DiagLogTests : IDisposable
         new StageTimed(Stage.PageReady, 812),
         new Page("0.1.0", "158.0.4370.61"),
         new Frames(10, 300, 0, 0, 1, 2, 1.2, 3.4, 9.9),
+        new TryonPerformance(10_000, 1280, 720, 30, 29, 720, 1280, 24, 2, 3, 4,
+            30, 29, 24, 1800, 0.1, 720, 1280, 24, 24, 1700, 0.2, 80, 720, 1280,
+            200, 15, 45, 100, 80, 300, 50, 500, false),
         new Failure(ErrorCode.NavigationFailed, 7),
         new Crash(Thrown()),
     ];

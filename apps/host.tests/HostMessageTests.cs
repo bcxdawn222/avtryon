@@ -22,6 +22,13 @@ public sealed class HostMessageTests
     public void Only_supported_sizes_fit_the_ring(uint w, uint h, bool ok) => Assert.Equal(ok, FrameRing.SizeOk(w, h));
 
     [Fact]
+    public void Tryon_stats_accept_only_the_fixed_numeric_diagnostics_contract() =>
+        Assert.Equal(new TryonStatsMessage(new TryonPerformance(10_000, 1280, 720, 30, 29, 720, 1280, 24, 2, 3, 4,
+            30, 29, 24, 1800, 0.1, 720, 1280, 24, 24, 1700, 0.2, 80, 720, 1280,
+            200, 15, 45, 100, 80, 300, 50, 500, false)),
+            HostMessage.Parse("""{"t":"tryonStats","stats":{"windowMs":10000,"inputWidth":1280,"inputHeight":720,"cameraFps":30,"sourceFps":29,"uploadWidth":720,"uploadHeight":1280,"sentFps":24,"pushP95Ms":2,"pushMaxMs":3,"rateLimitedFrames":4,"uplinkCaptureFps":30,"uplinkEncodeFps":29,"uplinkSendFps":24,"uplinkKbps":1800,"uplinkLossPercent":0.1,"uplinkWidth":720,"uplinkHeight":1280,"downlinkDecodeFps":24,"downlinkRenderFps":24,"downlinkKbps":1700,"downlinkLossPercent":0.2,"downlinkDelayMs":80,"downlinkWidth":720,"downlinkHeight":1280,"sdkCameraMs":200,"sdkPermissionMs":15,"sdkSessionMs":45,"sdkRtcJoinMs":100,"sdkPublishMs":80,"sdkFirstFrameMs":300,"sdkRenderWarmupMs":50,"sdkTotalMs":500,"faceRestoration":false}}"""));
+
+    [Fact]
     public void Frame_error_has_no_fields() => Assert.Equal(new FrameFailed(), HostMessage.Parse("{\"t\":\"frameError\"}"));
 
     [Fact]
